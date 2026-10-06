@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `isShared` is now read. When it is on and the puzzle's `fact` has a group (a party, a team), every
+  step, mistake, cooldown and the solve of one player is copied to the online players of that group,
+  and the others get the completion message. Statistics and per-player boards stay personal.
+  Without a fact group nothing is shared. Coop Pressure is unchanged (it already completes for every
+  participant).
+
 ## 0.5 — 2026-09-09
 
 Fix release.

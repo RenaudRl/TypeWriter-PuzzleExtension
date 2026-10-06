@@ -229,6 +229,35 @@ class PuzzleService {
         true
     }
 
+    /**
+     * Copies the progression of [sourceId] on [puzzleId] onto [targetId], for puzzles whose
+     * progression is shared by a group. A target that has already solved the puzzle is left alone,
+     * so completion stays idempotent. Statistics and the target's own session start are untouched.
+     *
+     * The two player locks are taken one after the other, never nested, so two mates mirroring each
+     * other at the same time cannot deadlock.
+     *
+     * @return `true` when the target has just become solved.
+     */
+    fun mirrorProgression(sourceId: UUID, targetId: UUID, puzzleId: String): Boolean {
+        if (sourceId == targetId) return false
+        val source = synchronized(lockFor(sourceId)) { getExistingState(sourceId, puzzleId)?.copy() } ?: return false
+
+        return synchronized(lockFor(targetId)) {
+            val target = getState(targetId, puzzleId)
+            if (target.solved) return@synchronized false
+
+            target.progress = source.progress
+            target.wrongAttempts = source.wrongAttempts
+            target.lastInteractionTime = source.lastInteractionTime
+            target.lastResetTime = source.lastResetTime
+            target.cooldownUntil = source.cooldownUntil
+            target.lastSolveTime = source.lastSolveTime
+            target.solved = source.solved
+            source.solved
+        }
+    }
+
     fun getStats(playerId: UUID, puzzleId: String): PuzzleStats =
         playerStats
             .computeIfAbsent(playerId) { ConcurrentHashMap() }

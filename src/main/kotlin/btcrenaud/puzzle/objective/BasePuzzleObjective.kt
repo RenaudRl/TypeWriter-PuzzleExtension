@@ -95,6 +95,7 @@ fun handlePuzzleResult(
     if (!accepted) return
 
     val chainService = get<PuzzleChainService>(PuzzleChainService::class.java)
+    val matesSolvedWithPlayer = shareProgressWithGroup(entry, player, service, puzzleId)
 
     when (result) {
         PuzzleResult.COMPLETED -> {
@@ -106,6 +107,7 @@ fun handlePuzzleResult(
             }
 
             sendCompletionMessage(player, entry)
+            matesSolvedWithPlayer.forEach { sendCompletionMessage(it, entry) }
             entry.onComplete.triggerFor(player, context())
             chainService.onPuzzleCompleted(player, puzzleId)
         }

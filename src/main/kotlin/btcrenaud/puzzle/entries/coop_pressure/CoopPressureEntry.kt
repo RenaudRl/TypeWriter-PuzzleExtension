@@ -55,6 +55,7 @@ class CoopPressureEntry(
     override val onTimeout: Ref<TriggerableEntry> = emptyRef(),
     override val onLifespanExpire: Ref<TriggerableEntry> = emptyRef(),
     override val lifespan: Var<Int> = ConstVar(0),
+    @Help("Not used: Coop Pressure is always completed for every player standing on a plate.")
     override val isShared: Var<Boolean> = ConstVar(true), // Coop puzzles are shared by default
 
     @Help("Detection radius in blocks around the plates. Players outside it — or in another world — do not count toward the puzzle. 0 = no distance limit (the world is still enforced).")

@@ -63,6 +63,7 @@ class PatternPlacementEntry(
     override val onTimeout: Ref<TriggerableEntry> = emptyRef(),
     override val onLifespanExpire: Ref<TriggerableEntry> = emptyRef(),
     override val lifespan: Var<Int> = ConstVar(0),
+    @Help("Share the progression with the players of the group set on the fact: a step, a mistake or the solve by one player applies to the others. Needs a fact with a group; has no effect without one.")
     override val isShared: Var<Boolean> = ConstVar(false),
 
     @Help("Detection radius in blocks around the grid. The preview is only rendered for players standing in the grid's world, within this radius. 0 = no distance limit (the world is still enforced).")
