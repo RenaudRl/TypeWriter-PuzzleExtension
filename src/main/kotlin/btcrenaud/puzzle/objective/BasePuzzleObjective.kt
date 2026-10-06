@@ -103,13 +103,21 @@ fun handlePuzzleResult(
             if (factEntry != null) {
                 val current = factEntry.readForPlayersGroup(player).value
                 val amount = entry.amount.get(player).coerceAtLeast(1)
-                factEntry.write(player, current + amount)
+                if (shouldWriteGroupFact(entry.sharesProgressionFor(player), current, amount)) {
+                    factEntry.write(player, current + amount)
+                }
             }
 
             sendCompletionMessage(player, entry)
-            matesSolvedWithPlayer.forEach { sendCompletionMessage(it, entry) }
             entry.onComplete.triggerFor(player, context())
             chainService.onPuzzleCompleted(player, puzzleId)
+
+            // Mates solved by the copy never go through this function: they get their own completion,
+            // but never the fact, which the group received once above.
+            matesSolvedWithPlayer.forEach { mate ->
+                sendCompletionMessage(mate, entry)
+                deliverGroupCompletion(mate, entry, puzzleId)
+            }
         }
 
         PuzzleResult.STEP_CORRECT -> {
@@ -153,6 +161,15 @@ fun handlePuzzleResult(
 
         else -> {}
     }
+}
+
+/**
+ * Completion side effects for a player whose group solved the puzzle for them: `onComplete` and the
+ * puzzle chain. The group fact is deliberately not written, it was credited once for the whole group.
+ */
+fun deliverGroupCompletion(player: Player, entry: BasePuzzleObjectiveEntry, puzzleId: String) {
+    entry.onComplete.triggerFor(player, context())
+    get<PuzzleChainService>(PuzzleChainService::class.java).onPuzzleCompleted(player, puzzleId)
 }
 
 /**

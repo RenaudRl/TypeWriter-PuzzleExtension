@@ -5,7 +5,9 @@
 - `isShared` is now read. When it is on and the puzzle's `fact` has a group (a party, a team), every
   step, mistake, cooldown and the solve of one player is copied to the online players of that group,
   and the others get the completion message. Statistics and per-player boards stay personal.
-  Without a fact group nothing is shared. Coop Pressure is unchanged (it already completes for every
+  Each member solved this way also gets their own `onComplete` and chain step, but the group fact is credited once.
+  A member who joins later is aligned with the group (an online mate who solved it, or the group fact having reached `amount`)
+  and cannot credit the fact a second time. Without a fact group nothing is shared. Coop Pressure is unchanged (it already completes for every
   participant).
 
 ## 0.5 — 2026-09-09

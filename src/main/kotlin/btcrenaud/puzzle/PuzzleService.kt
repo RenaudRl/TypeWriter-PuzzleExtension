@@ -258,6 +258,22 @@ class PuzzleService {
         }
     }
 
+    /**
+     * Marks the puzzle solved for a player whose group already solved it, without recording a solve
+     * in their statistics.
+     *
+     * @return `false` when it was already solved, so completion side effects fire once.
+     */
+    fun markSolved(playerId: UUID, puzzleId: String, progressLimit: Int, nowMillis: Long = System.currentTimeMillis()): Boolean =
+        synchronized(lockFor(playerId)) {
+            val state = getState(playerId, puzzleId)
+            if (state.solved) return@synchronized false
+            state.progress = progressLimit.coerceAtLeast(1)
+            state.solved = true
+            state.lastSolveTime = nowMillis
+            true
+        }
+
     fun getStats(playerId: UUID, puzzleId: String): PuzzleStats =
         playerStats
             .computeIfAbsent(playerId) { ConcurrentHashMap() }
