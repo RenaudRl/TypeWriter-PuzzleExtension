@@ -185,22 +185,150 @@ class SharedPuzzleGroupTest {
         assertNull(service.syncWithGroup(keyA, mate, amount))
     }
 
+    /** Saves [service]'s ledger the way the artifact does and loads it into a fresh service. */
+    private fun restarted(service: PuzzleService): PuzzleService {
+        val ledger = service.sharedResolutions.snapshot()
+        val json = PuzzleArtifactEntry.json.encodeToString(
+            PuzzleArtifactData.serializer(),
+            PuzzleArtifactData(
+                sharedResolutions = ledger.records.map { it.toSerialized() },
+                completionsServed = ledger.servedByPuzzle.mapValues { (_, members) -> members.map(UUID::toString) },
+            ),
+        )
+        val loaded = PuzzleArtifactEntry.json.decodeFromString(PuzzleArtifactData.serializer(), json).migrateToCurrent()
+        return PuzzleService().also { it.sharedResolutions.restore(loaded.toLedgerSnapshot()) }
+    }
+
     @Test
     fun `the group resolution and deliveries survive a save and a restart`() {
         val before = PuzzleService()
         before.solve(actor)
 
-        val json = PuzzleArtifactEntry.json.encodeToString(
-            PuzzleArtifactData.serializer(),
-            PuzzleArtifactData(sharedResolutions = before.sharedResolutions.snapshot().map { it.toSerialized() }),
-        )
-        val loaded = PuzzleArtifactEntry.json.decodeFromString(PuzzleArtifactData.serializer(), json).migrateToCurrent()
-        val after = PuzzleService()
-        after.sharedResolutions.restore(loaded.sharedResolutions.mapNotNull { it.toRecord() })
+        val after = restarted(before)
 
         assertTrue(after.sharedResolutions.isResolved(keyA))
         assertNull(after.syncWithGroup(keyA, actor, amount), "the solver was already rewarded before the restart")
         assertEquals(1L, after.syncWithGroup(keyA, mate, amount), "the offline mate is still owed")
+    }
+
+    // --- one completion per puzzle and player, whatever the group ---------------------------------
+
+    private val otherGroup = "party-2"
+    private val keyAOtherGroup = SharedPuzzleKey(puzzleA, otherGroup)
+    private val rival = UUID.randomUUID()
+
+    /** [mate] was served `puzzleA` in [group], then [rival]'s group [otherGroup] resolved it too. */
+    private fun PuzzleService.mateServedThenOtherGroupSolved() {
+        solve(actor)
+        syncWithGroup(keyA, mate, amount)
+        solve(rival, keyAOtherGroup)
+    }
+
+    @Test
+    fun `a player who changes group is not served the same puzzle a second time`() {
+        val service = PuzzleService()
+        service.solve(actor)
+        assertEquals(1L, service.syncWithGroup(keyA, mate, amount))
+
+        val otherSolve = service.solve(rival, keyAOtherGroup)
+
+        assertEquals(SharedSolve(creditsFact = true, solverOwedRound = 1L), otherSolve, "the other group still credits its own fact")
+        assertNull(service.syncWithGroup(keyAOtherGroup, mate, amount), "mate already got this puzzle's completion")
+        assertNull(service.syncWithGroup(keyAOtherGroup, mate, amount), "and it does not come back later")
+        assertTrue(service.isSolved(mate, puzzleA), "joining still shows the puzzle as the group's")
+    }
+
+    @Test
+    fun `a solver already served this puzzle in another group credits the fact but is not served again`() {
+        val service = PuzzleService()
+        service.solve(actor)
+        service.dropSession(actor)
+
+        val inOtherGroup = service.solve(actor, keyAOtherGroup)
+
+        assertEquals(SharedSolve(creditsFact = true, solverOwedRound = null), inOtherGroup)
+    }
+
+    @Test
+    fun `a newcomer never served this puzzle is served once by a group that already solved it`() {
+        val service = PuzzleService()
+        service.mateServedThenOtherGroupSolved()
+
+        val newcomer = UUID.randomUUID()
+
+        assertEquals(1L, service.syncWithGroup(keyAOtherGroup, newcomer, amount))
+        assertNull(service.syncWithGroup(keyAOtherGroup, newcomer, amount))
+    }
+
+    @Test
+    fun `being served one puzzle does not serve the others`() {
+        val service = PuzzleService()
+        service.solve(actor)
+        service.syncWithGroup(keyA, mate, amount)
+        service.solve(actor, keyB)
+
+        assertEquals(1L, service.syncWithGroup(keyB, mate, amount))
+    }
+
+    @Test
+    fun `an admin reopen of the new group serves the player again at its next resolution only`() {
+        val service = PuzzleService()
+        service.mateServedThenOtherGroupSolved()
+        assertNull(service.syncWithGroup(keyAOtherGroup, mate, amount))
+
+        service.reopenShared(keyAOtherGroup, listOf(rival, mate))
+
+        assertNull(service.syncWithGroup(keyAOtherGroup, mate, amount), "the reopened round is not delivered while it is open")
+        assertEquals(SharedSolve(creditsFact = true, solverOwedRound = 2L), service.solve(rival, keyAOtherGroup))
+        assertEquals(2L, service.syncWithGroup(keyAOtherGroup, mate, amount))
+        assertNull(service.syncWithGroup(keyAOtherGroup, mate, amount))
+    }
+
+    @Test
+    fun `an admin reopen of the first group lifts the mark of a member it recorded, even away in another group`() {
+        val service = PuzzleService()
+        service.mateServedThenOtherGroupSolved()
+        service.reopenShared(keyA, listOf(actor))
+        service.solve(actor)
+
+        assertEquals(2L, service.syncWithGroup(keyA, mate, amount), "back in the reopened group, mate is served its new round")
+        assertNull(service.syncWithGroup(keyAOtherGroup, mate, amount), "and the other group still owes nothing")
+    }
+
+    @Test
+    fun `a reopen that does not concern a player leaves them served`() {
+        val service = PuzzleService()
+        service.mateServedThenOtherGroupSolved()
+
+        service.reopenShared(SharedPuzzleKey(puzzleA, "party-3"), listOf(UUID.randomUUID()))
+
+        assertNull(service.syncWithGroup(keyAOtherGroup, mate, amount))
+    }
+
+    @Test
+    fun `the served record survives a restart, including a reopen that lifted it`() {
+        val before = PuzzleService()
+        before.mateServedThenOtherGroupSolved()
+        assertNull(restarted(before).syncWithGroup(keyAOtherGroup, mate, amount), "still served after a restart")
+
+        before.reopenShared(keyA, listOf(actor))
+        before.solve(actor)
+        val after = restarted(before)
+
+        assertEquals(2L, after.syncWithGroup(keyA, mate, amount), "the lifted mark was not rebuilt by the restart")
+    }
+
+    @Test
+    fun `an artifact without the served record counts as served whoever the group records delivered to`() {
+        val legacy = """{"schemaVersion":2,"states":{},"stats":{},"sharedResolutions":[
+            {"puzzleId":"$puzzleA","groupId":"$group","round":1,"resolved":true,"deliveredRounds":{"$mate":1}},
+            {"puzzleId":"$puzzleA","groupId":"$otherGroup","round":1,"resolved":true,"deliveredRounds":{"$rival":1}}]}"""
+        val data = PuzzleArtifactEntry.json.decodeFromString(PuzzleArtifactData.serializer(), legacy).migrateToCurrent()
+        val service = PuzzleService().also { it.sharedResolutions.restore(data.toLedgerSnapshot()) }
+
+        assertNull(data.completionsServed, "an old artifact has no served record")
+        assertNull(service.syncWithGroup(keyAOtherGroup, mate, amount), "mate was delivered in the first group: nothing massive on upgrade")
+        assertEquals(1L, service.syncWithGroup(keyAOtherGroup, UUID.randomUUID(), amount), "a player never delivered still gets one")
     }
 
     @Test

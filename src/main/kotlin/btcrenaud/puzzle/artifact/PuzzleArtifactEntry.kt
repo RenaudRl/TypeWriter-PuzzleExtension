@@ -87,6 +87,12 @@ data class PuzzleArtifactData(
      * ignores the unknown key instead of refusing the whole artifact as corrupt.
      */
     val sharedResolutions: List<SerializedSharedResolution> = emptyList(),
+    /**
+     * Puzzle id -> player UUIDs who already received that puzzle's completion, across groups. Added
+     * without a schema bump, like [sharedResolutions]. `null` (key absent) means an artifact from
+     * before this record existed: it is rebuilt from the delivered rounds of [sharedResolutions].
+     */
+    val completionsServed: Map<String, List<String>>? = null,
 ) {
     @Serializable
     data class SerializedSharedResolution(
@@ -128,6 +134,7 @@ data class PuzzleArtifactData(
             playerId to puzzleStats.filterKeys(String::isNotBlank)
         }.toMap(),
         sharedResolutions = sharedResolutions.filter { it.puzzleId.isNotBlank() && it.groupId.isNotBlank() },
+        completionsServed = completionsServed?.filterKeys(String::isNotBlank),
     )
 }
 

@@ -304,7 +304,7 @@ class PuzzleService {
      * cleared now; offline members are cleared by [syncWithGroup] when they come back.
      */
     fun reopenShared(key: SharedPuzzleKey, onlineMemberIds: Collection<UUID>) {
-        sharedResolutions.reopen(key)
+        sharedResolutions.reopen(key, onlineMemberIds)
         onlineMemberIds.forEach { resetState(it, key.puzzleId) }
     }
 
@@ -433,10 +433,12 @@ class PuzzleService {
             }
             uuid.toString() to serialized
         }
+        val ledger = sharedResolutions.snapshot()
         return PuzzleArtifactData(
             states = states,
             stats = stats,
-            sharedResolutions = sharedResolutions.snapshot().map { it.toSerialized() },
+            sharedResolutions = ledger.records.map { it.toSerialized() },
+            completionsServed = ledger.servedByPuzzle.toSerialized(),
         )
     }
 
@@ -494,7 +496,7 @@ class PuzzleService {
                     }
                 }
             }
-            sharedResolutions.restore(data.sharedResolutions.mapNotNull { it.toRecord() })
+            sharedResolutions.restore(data.toLedgerSnapshot())
             logger.info("Loaded puzzle states from artifact")
         } catch (e: Exception) {
             logger.warn("Failed to load puzzle states from artifact; keeping current state", e)
@@ -539,6 +541,24 @@ internal fun PuzzleArtifactData.SerializedSharedResolution.toRecord(): SharedPuz
         }.toMap(),
     )
 }.getOrNull()
+
+private fun Map<String, Set<UUID>>.toSerialized(): Map<String, List<String>> =
+    mapValues { (_, members) -> members.map(UUID::toString) }
+
+/**
+ * Ledger stored in the artifact. An artifact written before the per-puzzle served record existed
+ * (key absent) is read through its group records, so nobody already delivered to is served again.
+ */
+internal fun PuzzleArtifactData.toLedgerSnapshot(): SharedPuzzleSnapshot {
+    val records = sharedResolutions.mapNotNull { it.toRecord() }
+    val stored = completionsServed ?: return SharedPuzzleSnapshot.fromRecordsOnly(records)
+    return SharedPuzzleSnapshot(
+        records = records,
+        servedByPuzzle = stored.mapValues { (_, members) ->
+            members.mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() }.toSet()
+        },
+    )
+}
 
 data class PuzzleStats(
     @Volatile var attempts: Int = 0,

@@ -306,6 +306,7 @@ private fun resetPuzzle(sender: org.bukkit.command.CommandSender, targetName: St
         manager.removePlayerFor(member, puzzle.audienceRef())
         manager.addPlayerFor(member, puzzle.audienceRef())
     }
+    // Hardcoded on purpose: admin command feedback, in a file whose every message is already literal.
     val scope = if (reopened.isEmpty()) "" else " <green>and its group (<white>${members.size}<green> online)"
     sender.sendMini("<green>Reset puzzle <white>$puzzleId <green>for <white>${target.name}$scope")
 }

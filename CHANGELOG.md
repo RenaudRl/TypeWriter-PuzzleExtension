@@ -14,6 +14,11 @@
   the same fact no longer interfere. To make a shared puzzle playable again, reset it with
   `/typewriter puzzle admin reset <player> <id>`: it reopens it for that player's group, and the next solve is
   credited and rewarded once more.
+- A player receives the completion of a shared puzzle **at most once per puzzle, whatever the group**: leaving a
+  group to join another one that already solved it delivers nothing more (the new group still credits its own
+  fact). A player never served that puzzle who joins a group that solved it gets it once. An admin reset that
+  concerns the player (their group, or a group that recorded them) lets them receive the next completion again.
+  Stored in the same artifact, no schema change; an older artifact counts as served whoever it shows as delivered to.
 
 ## 0.5 — 2026-09-09
 

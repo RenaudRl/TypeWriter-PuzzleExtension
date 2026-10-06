@@ -49,6 +49,33 @@ data class SharedPuzzleRecord(
 )
 
 /**
+ * Persistable view of the whole ledger.
+ *
+ * @property servedByPuzzle puzzle id -> players who already received that puzzle's completion, whatever
+ * the group; see [SharedPuzzleLedger.claimCompletion].
+ */
+data class SharedPuzzleSnapshot(
+    val records: List<SharedPuzzleRecord>,
+    val servedByPuzzle: Map<String, Set<UUID>>,
+) {
+    companion object {
+        /**
+         * Snapshot for a ledger stored before the per-puzzle record existed: whoever the group records
+         * already show as delivered to is considered served, so an upgrade never delivers again.
+         */
+        fun fromRecordsOnly(records: List<SharedPuzzleRecord>): SharedPuzzleSnapshot {
+            val served = HashMap<String, MutableSet<UUID>>()
+            records.forEach { record ->
+                record.deliveredRounds.forEach { (member, round) ->
+                    if (round > 0L) served.getOrPut(record.key.puzzleId) { HashSet() }.add(member)
+                }
+            }
+            return SharedPuzzleSnapshot(records, served)
+        }
+    }
+}
+
+/**
  * Source of truth for puzzles whose progression is shared by a group.
  *
  * Why it exists: the per-player puzzle state is dropped at disconnect and death (documented
@@ -57,7 +84,10 @@ data class SharedPuzzleRecord(
  * - the resolution, reserved by compare-and-set so two members finishing on different region threads
  *   resolve it once ([tryResolve]);
  * - per member, the last round whose completion was delivered, so the completion reaches each member
- *   exactly once per round, including a member who was offline ([claimCompletion]).
+ *   at most once per round, including a member who was offline ([claimCompletion]);
+ *
+ * and, per puzzle across groups, who already received its completion, so leaving a group to join
+ * another one that solved the same puzzle cannot earn it again.
  *
  * Every operation is atomic per key and safe from any thread. The ledger never touches Bukkit.
  */
@@ -65,6 +95,7 @@ class SharedPuzzleLedger {
 
     private val resolutions = ConcurrentHashMap<SharedPuzzleKey, GroupResolution>()
     private val deliveredRounds = ConcurrentHashMap<SharedPuzzleKey, ConcurrentHashMap<UUID, Long>>()
+    private val servedByPuzzle = ConcurrentHashMap<String, MutableSet<UUID>>()
 
     fun resolution(key: SharedPuzzleKey): GroupResolution = resolutions[key] ?: GroupResolution()
 
@@ -92,6 +123,12 @@ class SharedPuzzleLedger {
     /**
      * Claims the completion [member] is owed on [key]: the latest round not yet delivered to them.
      *
+     * A player receives the completion of a puzzle at most once, whatever the group, until an admin
+     * reopen concerns them ([reopen]). A claim on a group whose round they had not seen, but who
+     * already served them this puzzle elsewhere, delivers nothing; it still records the round as seen
+     * so it does not come back later. A player never served this puzzle who joins a group that
+     * resolved it is owed it once.
+     *
      * Rounds missed while away are not stacked: a member who missed several rounds gets one completion.
      * The completion stays owed after a reopen, so a member offline during the resolution still gets it.
      *
@@ -103,18 +140,35 @@ class SharedPuzzleLedger {
 
         var claimed: Long? = null
         deliveredRounds.computeIfAbsent(key) { ConcurrentHashMap() }.compute(member) { _, last ->
-            if ((last ?: 0L) >= round) last else round.also { claimed = it }
+            if ((last ?: 0L) >= round) {
+                last
+            } else {
+                if (markServed(key.puzzleId, member)) claimed = round
+                round
+            }
         }
         return claimed
     }
 
+    /** `true` when [member] was not yet served [puzzleId]; atomic, so one concurrent caller wins. */
+    private fun markServed(puzzleId: String, member: UUID): Boolean =
+        servedByPuzzle.computeIfAbsent(puzzleId) { ConcurrentHashMap.newKeySet() }.add(member)
+
     /**
-     * Explicit reset that makes a shared puzzle solvable again by the group. Deliveries are kept, so a
-     * member never receives the completion of a past round twice.
+     * Explicit reset that makes a shared puzzle solvable again by the group, and owes its next
+     * resolution to the players it concerns: every member the group ever recorded and [onlineMembers].
+     * Their per-puzzle served mark is lifted, so they can receive that completion once more, whatever
+     * group they were served in before.
+     *
+     * Rounds already played are not delivered again: [onlineMembers] have been through the group's
+     * current state, so the completion of the round being reopened is not owed to them either (a
+     * member who is offline keeps what they were owed).
+     *
+     * Not atomic as a whole against a concurrent claim of a concerned player; it is an admin action.
      *
      * @return `true` when the puzzle was resolved and is now open again.
      */
-    fun reopen(key: SharedPuzzleKey): Boolean {
+    fun reopen(key: SharedPuzzleKey, onlineMembers: Collection<UUID> = emptyList()): Boolean {
         var reopened = false
         resolutions.computeIfPresent(key) { _, current ->
             if (current.resolved) {
@@ -124,27 +178,43 @@ class SharedPuzzleLedger {
                 current
             }
         }
+
+        val concerned = deliveredRounds[key]?.keys.orEmpty() + onlineMembers
+        servedByPuzzle[key.puzzleId]?.removeAll(concerned.toSet())
+
+        val round = resolution(key).round
+        if (round > 0L && onlineMembers.isNotEmpty()) {
+            val delivered = deliveredRounds.computeIfAbsent(key) { ConcurrentHashMap() }
+            onlineMembers.forEach { member -> delivered.merge(member, round) { seen, current -> maxOf(seen, current) } }
+        }
         return reopened
     }
 
-    fun snapshot(): List<SharedPuzzleRecord> =
-        resolutions.entries.map { (key, resolution) ->
-            SharedPuzzleRecord(
-                key = key,
-                resolution = resolution,
-                deliveredRounds = deliveredRounds[key]?.toMap().orEmpty(),
-            )
-        }
+    fun snapshot(): SharedPuzzleSnapshot =
+        SharedPuzzleSnapshot(
+            records = resolutions.entries.map { (key, resolution) ->
+                SharedPuzzleRecord(
+                    key = key,
+                    resolution = resolution,
+                    deliveredRounds = deliveredRounds[key]?.toMap().orEmpty(),
+                )
+            },
+            servedByPuzzle = servedByPuzzle.mapValues { (_, members) -> members.toSet() }.filterValues { it.isNotEmpty() },
+        )
 
-    /** Replaces the whole ledger with [records], as loaded from storage. */
-    fun restore(records: List<SharedPuzzleRecord>) {
+    /** Replaces the whole ledger with [snapshot], as loaded from storage. */
+    fun restore(snapshot: SharedPuzzleSnapshot) {
         resolutions.clear()
         deliveredRounds.clear()
-        records.forEach { record ->
+        servedByPuzzle.clear()
+        snapshot.records.forEach { record ->
             resolutions[record.key] = record.resolution
             if (record.deliveredRounds.isNotEmpty()) {
                 deliveredRounds[record.key] = ConcurrentHashMap(record.deliveredRounds)
             }
+        }
+        snapshot.servedByPuzzle.forEach { (puzzleId, members) ->
+            servedByPuzzle[puzzleId] = ConcurrentHashMap.newKeySet<UUID>().apply { addAll(members) }
         }
     }
 }
