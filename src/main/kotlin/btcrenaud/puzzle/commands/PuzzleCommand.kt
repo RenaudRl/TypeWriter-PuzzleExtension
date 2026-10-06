@@ -7,6 +7,7 @@ import btcrenaud.puzzle.chain.PuzzleChainEntry
 import btcrenaud.puzzle.chain.PuzzleChainService
 import btcrenaud.puzzle.gui.PuzzleMenuEntry
 import btcrenaud.puzzle.objective.audienceRef
+import btcrenaud.puzzle.objective.reopenForGroup
 import com.typewritermc.core.entries.Query
 import com.typewritermc.core.extension.annotations.TypewriterCommand
 import com.typewritermc.engine.paper.command.dsl.CommandTree
@@ -293,11 +294,20 @@ private fun resetPuzzle(sender: org.bukkit.command.CommandSender, targetName: St
         return
     }
 
-    service.resetState(target.uniqueId, puzzleId)
+    // A shared puzzle belongs to the group: resetting it is the explicit reopen that lets the group
+    // solve it, and be rewarded, once more.
+    val reopened = reopenForGroup(puzzle, target, service, puzzleId)
+    val members = reopened.ifEmpty {
+        service.resetState(target.uniqueId, puzzleId)
+        listOf(target)
+    }
     val manager = get<AudienceManager>(AudienceManager::class.java)
-    manager.removePlayerFor(target, puzzle.audienceRef())
-    manager.addPlayerFor(target, puzzle.audienceRef())
-    sender.sendMini("<green>Reset puzzle <white>$puzzleId <green>for <white>${target.name}")
+    members.forEach { member ->
+        manager.removePlayerFor(member, puzzle.audienceRef())
+        manager.addPlayerFor(member, puzzle.audienceRef())
+    }
+    val scope = if (reopened.isEmpty()) "" else " <green>and its group (<white>${members.size}<green> online)"
+    sender.sendMini("<green>Reset puzzle <white>$puzzleId <green>for <white>${target.name}$scope")
 }
 
 private fun org.bukkit.command.CommandSender.sendMini(message: String) {

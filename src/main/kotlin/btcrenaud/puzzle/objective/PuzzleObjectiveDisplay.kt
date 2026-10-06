@@ -174,6 +174,11 @@ abstract class PuzzleObjectiveDisplay<T : BasePuzzleObjectiveEntry>(
 
         val playerId = player.uniqueId
         val now = System.currentTimeMillis()
+        // A shared puzzle follows the group first: solved by the group while this player died, left or
+        // was elsewhere, it must show as solved instead of opening a fresh session.
+        puzzleEntry.sharedKey(player, puzzleId)?.let { key ->
+            catchUpWithGroup(player, puzzleEntry, service, puzzleId, key)
+        }
         // Reaching the puzzle is what starts a session, so the attempt budget and
         // the failure cooldown are cleared here. Without it a puzzle that
         // exhausted maxAttempts in an earlier session could never be played

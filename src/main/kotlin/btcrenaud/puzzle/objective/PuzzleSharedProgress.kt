@@ -2,6 +2,7 @@ package btcrenaud.puzzle.objective
 
 import btcrenaud.puzzle.PuzzleService
 import btcrenaud.puzzle.PuzzleType
+import btcrenaud.puzzle.SharedPuzzleKey
 import com.typewritermc.engine.paper.entry.entries.GroupEntry
 import com.typewritermc.engine.paper.entry.entries.GroupId
 import org.bukkit.entity.Player
@@ -23,11 +24,13 @@ private fun BasePuzzleObjectiveEntry.sharedGroup(player: Player): Pair<GroupEntr
 
     val groupEntry = fact.get()?.group?.get() ?: return null
     val groupId = groupEntry.groupId(player) ?: return null
+    if (groupId.id.isBlank()) return null
     return groupEntry to groupId
 }
 
-/** Whether [player]'s progression on this puzzle is shared with a group. */
-fun BasePuzzleObjectiveEntry.sharesProgressionFor(player: Player): Boolean = sharedGroup(player) != null
+/** Key of [player]'s group resolution of this puzzle, or `null` when the puzzle is not shared for them. */
+fun BasePuzzleObjectiveEntry.sharedKey(player: Player, puzzleId: String): SharedPuzzleKey? =
+    sharedGroup(player)?.let { (_, groupId) -> SharedPuzzleKey(puzzleId, groupId.id) }
 
 /** Online players who share [player]'s progression on this puzzle, [player] excluded. */
 fun BasePuzzleObjectiveEntry.groupMatesOf(player: Player): List<Player> {
@@ -36,55 +39,37 @@ fun BasePuzzleObjectiveEntry.groupMatesOf(player: Player): List<Player> {
 }
 
 /**
- * Copies [player]'s progression onto each of their online group mates, so the whole group advances together.
- *
- * Only the progression state is shared (progress, wrong attempts, cooldown, solved). Personal
- * statistics and live boards stay per player.
- *
- * @return the mates for whom the puzzle has just become solved: the caller owes them their completion.
+ * Copies [player]'s step, mistake, reset or cooldown onto each online group mate, so the group
+ * advances together. The solve itself is not copied here: it goes through the group resolution.
+ * Personal statistics and live boards stay per player.
  */
 fun shareProgressWithGroup(
     entry: BasePuzzleObjectiveEntry,
     player: Player,
     service: PuzzleService,
     puzzleId: String,
-): List<Player> =
-    entry.groupMatesOf(player).filter { mate ->
+) {
+    entry.groupMatesOf(player).forEach { mate ->
         service.mirrorProgression(player.uniqueId, mate.uniqueId, puzzleId)
     }
+}
 
 /**
- * Brings a player who was away when their group solved the puzzle in line with the group.
+ * Explicitly reopens a shared puzzle for [player]'s group so it can be solved again: the group
+ * resolution is reset and the puzzle state of [player] and of their online mates is cleared.
+ * Offline members are reset when they come back.
  *
- * The copy done at solve time only reaches online mates. A player who joins later starts from a blank
- * state and could solve again, adding `amount` to the group fact a second time. The group is read first
- * from an online mate who solved it, then from the group fact itself having reached [isGroupFactReached].
- *
- * @return `true` when the puzzle has just become solved for [player]; the caller owes them their completion.
+ * @return the online members whose state was cleared, [player] first; empty when the puzzle is not
+ * shared for [player].
  */
-fun alignWithGroup(
+fun reopenForGroup(
     entry: BasePuzzleObjectiveEntry,
     player: Player,
     service: PuzzleService,
     puzzleId: String,
-): Boolean {
-    if (service.isSolved(player.uniqueId, puzzleId)) return false
-    if (!entry.sharesProgressionFor(player)) return false
-
-    val solvedMate = entry.groupMatesOf(player).firstOrNull { service.isSolved(it.uniqueId, puzzleId) }
-    if (solvedMate != null) return service.mirrorProgression(solvedMate.uniqueId, player.uniqueId, puzzleId)
-
-    val groupFact = entry.fact.get()?.readForPlayersGroup(player)?.value ?: return false
-    if (!isGroupFactReached(groupFact, entry.amount.get(player))) return false
-    return service.markSolved(player.uniqueId, puzzleId, entry.amount.get(player))
+): List<Player> {
+    val key = entry.sharedKey(player, puzzleId) ?: return emptyList()
+    val members = listOf(player) + entry.groupMatesOf(player)
+    service.reopenShared(key, members.map { it.uniqueId })
+    return members
 }
-
-/** The fact is raised by `amount` per solve, so having reached `amount` means the group solved it. */
-fun isGroupFactReached(factValue: Int, amount: Int): Boolean = factValue >= amount.coerceAtLeast(1)
-
-/**
- * Whether a solve may add `amount` to the fact. A puzzle shared by a group credits its group fact once:
- * a second member solving the same puzzle must not count it twice.
- */
-fun shouldWriteGroupFact(sharedWithGroup: Boolean, factValue: Int, amount: Int): Boolean =
-    !sharedWithGroup || !isGroupFactReached(factValue, amount)

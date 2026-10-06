@@ -28,6 +28,12 @@ class PuzzleService {
     private val playerLocks = ConcurrentHashMap<UUID, Any>()
     private val puzzleEntries = ConcurrentHashMap<String, BasePuzzleObjectiveEntry>()
 
+    /**
+     * Group resolutions of shared puzzles. Unlike the per-player states it survives disconnects and
+     * deaths, and it is persisted with them in the artifact.
+     */
+    val sharedResolutions = SharedPuzzleLedger()
+
     fun registerPuzzleEntry(entry: BasePuzzleObjectiveEntry) {
         require(entry.id.isNotBlank()) { "Puzzle entry id cannot be blank" }
         puzzleEntries[entry.id] = entry
@@ -274,6 +280,58 @@ class PuzzleService {
             true
         }
 
+    /**
+     * Settles a member's accepted solve of a shared puzzle against their group.
+     *
+     * The resolution is reserved by compare-and-set: of several members finishing at once, on any
+     * threads, exactly one gets [SharedSolve.creditsFact]. The solver's own completion is claimed in
+     * the same step; online mates claim theirs through [syncWithGroup] on their own thread.
+     */
+    fun resolveSharedSolve(
+        key: SharedPuzzleKey,
+        solverId: UUID,
+        progressLimit: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): SharedSolve {
+        val openedRound = sharedResolutions.tryResolve(key)
+        val owedRound = syncWithGroup(key, solverId, progressLimit, nowMillis)
+        return SharedSolve(creditsFact = openedRound != null, solverOwedRound = owedRound)
+    }
+
+    /**
+     * Explicit reset of a shared puzzle: the group may solve it again, and its next resolution
+     * credits the fact and delivers the completion once more. The states of [onlineMemberIds] are
+     * cleared now; offline members are cleared by [syncWithGroup] when they come back.
+     */
+    fun reopenShared(key: SharedPuzzleKey, onlineMemberIds: Collection<UUID>) {
+        sharedResolutions.reopen(key)
+        onlineMemberIds.forEach { resetState(it, key.puzzleId) }
+    }
+
+    /**
+     * Brings [memberId]'s state on [key]'s puzzle in line with their group's resolution, then claims
+     * the completion they are owed.
+     *
+     * Safe to call any number of times (join, activation, after a resolution): the solve is never
+     * recorded in the member's statistics, and a given round is claimed once per member.
+     *
+     * @return the round whose completion the caller must now deliver to the member, or `null`.
+     */
+    fun syncWithGroup(
+        key: SharedPuzzleKey,
+        memberId: UUID,
+        progressLimit: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Long? {
+        val resolution = sharedResolutions.resolution(key)
+        when (resolution.alignmentFor(isSolved(memberId, key.puzzleId))) {
+            MemberAlignment.MARK_SOLVED -> markSolved(memberId, key.puzzleId, progressLimit, nowMillis)
+            MemberAlignment.CLEAR_SOLVED -> resetState(memberId, key.puzzleId)
+            MemberAlignment.UNCHANGED -> Unit
+        }
+        return sharedResolutions.claimCompletion(key, memberId)
+    }
+
     fun getStats(playerId: UUID, puzzleId: String): PuzzleStats =
         playerStats
             .computeIfAbsent(playerId) { ConcurrentHashMap() }
@@ -375,7 +433,11 @@ class PuzzleService {
             }
             uuid.toString() to serialized
         }
-        return PuzzleArtifactData(states = states, stats = stats)
+        return PuzzleArtifactData(
+            states = states,
+            stats = stats,
+            sharedResolutions = sharedResolutions.snapshot().map { it.toSerialized() },
+        )
     }
 
     suspend fun saveToArtifact() {
@@ -432,17 +494,51 @@ class PuzzleService {
                     }
                 }
             }
+            sharedResolutions.restore(data.sharedResolutions.mapNotNull { it.toRecord() })
             logger.info("Loaded puzzle states from artifact")
         } catch (e: Exception) {
             logger.warn("Failed to load puzzle states from artifact; keeping current state", e)
         }
     }
 
+    /**
+     * Drops every per-player session. [sharedResolutions] is deliberately kept: it is what stops a
+     * group from solving a shared puzzle, and being rewarded, a second time after a runtime reset.
+     */
     fun clearAllRuntimeStates() {
         playerStates.clear()
         playerLocks.clear()
     }
 }
+
+/**
+ * Outcome of [PuzzleService.resolveSharedSolve].
+ *
+ * @property creditsFact this solve resolved the group: the caller raises the fact, once for the group.
+ * @property solverOwedRound the round whose completion the caller now delivers to the solver, or `null`.
+ */
+data class SharedSolve(val creditsFact: Boolean, val solverOwedRound: Long?)
+
+internal fun SharedPuzzleRecord.toSerialized(): PuzzleArtifactData.SerializedSharedResolution =
+    PuzzleArtifactData.SerializedSharedResolution(
+        puzzleId = key.puzzleId,
+        groupId = key.groupId,
+        round = resolution.round,
+        resolved = resolution.resolved,
+        deliveredRounds = deliveredRounds.mapKeys { (member, _) -> member.toString() },
+    )
+
+/** Parses a stored record; an unreadable one is dropped rather than failing the whole load. */
+internal fun PuzzleArtifactData.SerializedSharedResolution.toRecord(): SharedPuzzleRecord? = runCatching {
+    SharedPuzzleRecord(
+        key = SharedPuzzleKey(puzzleId, groupId),
+        resolution = GroupResolution(round = round, resolved = resolved),
+        deliveredRounds = deliveredRounds.entries.mapNotNull { (member, deliveredRound) ->
+            val memberId = runCatching { UUID.fromString(member) }.getOrNull() ?: return@mapNotNull null
+            memberId to deliveredRound.coerceAtLeast(0L)
+        }.toMap(),
+    )
+}.getOrNull()
 
 data class PuzzleStats(
     @Volatile var attempts: Int = 0,

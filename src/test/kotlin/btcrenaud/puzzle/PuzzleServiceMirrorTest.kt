@@ -1,7 +1,5 @@
 package btcrenaud.puzzle
 
-import btcrenaud.puzzle.objective.isGroupFactReached
-import btcrenaud.puzzle.objective.shouldWriteGroupFact
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -82,25 +80,6 @@ class PuzzleServiceMirrorTest {
         assertTrue(service.isSolved(mate, puzzleId))
         assertEquals(3, service.getState(mate, puzzleId).progress)
         assertEquals(0, service.getStats(mate, puzzleId).solves)
-    }
-
-    @Test
-    fun `the group fact is credited once even when a second member solves`() {
-        assertTrue(shouldWriteGroupFact(sharedWithGroup = true, factValue = 0, amount = 3))
-        assertFalse(shouldWriteGroupFact(sharedWithGroup = true, factValue = 3, amount = 3))
-        assertFalse(shouldWriteGroupFact(sharedWithGroup = true, factValue = 7, amount = 3))
-    }
-
-    @Test
-    fun `an unshared puzzle keeps writing its fact on every solve`() {
-        assertTrue(shouldWriteGroupFact(sharedWithGroup = false, factValue = 3, amount = 3))
-    }
-
-    @Test
-    fun `a fact below amount means the group has not solved yet`() {
-        assertFalse(isGroupFactReached(factValue = 2, amount = 3))
-        assertTrue(isGroupFactReached(factValue = 3, amount = 3))
-        assertTrue(isGroupFactReached(factValue = 1, amount = 0), "amount below 1 counts as 1, like the write")
     }
 
     @Test

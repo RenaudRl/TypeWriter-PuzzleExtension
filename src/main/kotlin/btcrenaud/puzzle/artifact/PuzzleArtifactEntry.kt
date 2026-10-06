@@ -82,7 +82,22 @@ data class PuzzleArtifactData(
     val schemaVersion: Int = 1,
     val states: Map<String, Map<String, SerializedState>> = emptyMap(),
     val stats: Map<String, Map<String, SerializedStats>> = emptyMap(),
+    /**
+     * Group resolutions of shared puzzles. Added without a schema bump on purpose: an older build
+     * ignores the unknown key instead of refusing the whole artifact as corrupt.
+     */
+    val sharedResolutions: List<SerializedSharedResolution> = emptyList(),
 ) {
+    @Serializable
+    data class SerializedSharedResolution(
+        val puzzleId: String = "",
+        val groupId: String = "",
+        val round: Long = 0L,
+        val resolved: Boolean = false,
+        /** Member UUID -> last round whose completion was delivered to them. */
+        val deliveredRounds: Map<String, Long> = emptyMap(),
+    )
+
     @Serializable
     data class SerializedState(
         val progress: Int = 0,
@@ -112,6 +127,7 @@ data class PuzzleArtifactData(
             if (playerId.isBlank()) return@mapNotNull null
             playerId to puzzleStats.filterKeys(String::isNotBlank)
         }.toMap(),
+        sharedResolutions = sharedResolutions.filter { it.puzzleId.isNotBlank() && it.groupId.isNotBlank() },
     )
 }
 

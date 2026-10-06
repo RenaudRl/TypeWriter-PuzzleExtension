@@ -3,7 +3,9 @@ package btcrenaud.puzzle.objective
 import btcrenaud.puzzle.PuzzleResult
 import btcrenaud.puzzle.PuzzleService
 import btcrenaud.puzzle.PuzzleType
+import btcrenaud.puzzle.SharedPuzzleKey
 import btcrenaud.puzzle.chain.PuzzleChainService
+import btcrenaud.puzzle.runtime.PuzzleScheduler
 import com.typewritermc.core.entries.Ref
 import com.typewritermc.core.entries.emptyRef
 import com.typewritermc.core.extension.annotations.Help
@@ -84,6 +86,14 @@ fun handlePuzzleResult(
     service: PuzzleService,
     puzzleId: String,
 ) {
+    val sharedKey = entry.sharedKey(player, puzzleId)
+    if (sharedKey != null && service.sharedResolutions.isResolved(sharedKey)) {
+        // The group already solved it and this player's state lagged behind (death, disconnect,
+        // runtime reset): align it, never run the puzzle or its completion again.
+        catchUpWithGroup(player, entry, service, puzzleId, sharedKey)
+        return
+    }
+
     val accepted = service.applyResult(
         playerId = player.uniqueId,
         puzzleId = puzzleId,
@@ -95,28 +105,17 @@ fun handlePuzzleResult(
     if (!accepted) return
 
     val chainService = get<PuzzleChainService>(PuzzleChainService::class.java)
-    val matesSolvedWithPlayer = shareProgressWithGroup(entry, player, service, puzzleId)
+    if (sharedKey != null && result != PuzzleResult.COMPLETED) {
+        shareProgressWithGroup(entry, player, service, puzzleId)
+    }
 
     when (result) {
         PuzzleResult.COMPLETED -> {
-            val factEntry = entry.fact.get()
-            if (factEntry != null) {
-                val current = factEntry.readForPlayersGroup(player).value
-                val amount = entry.amount.get(player).coerceAtLeast(1)
-                if (shouldWriteGroupFact(entry.sharesProgressionFor(player), current, amount)) {
-                    factEntry.write(player, current + amount)
-                }
-            }
-
-            sendCompletionMessage(player, entry)
-            entry.onComplete.triggerFor(player, context())
-            chainService.onPuzzleCompleted(player, puzzleId)
-
-            // Mates solved by the copy never go through this function: they get their own completion,
-            // but never the fact, which the group received once above.
-            matesSolvedWithPlayer.forEach { mate ->
-                sendCompletionMessage(mate, entry)
-                deliverGroupCompletion(mate, entry, puzzleId)
+            if (sharedKey == null) {
+                creditFact(player, entry)
+                deliverCompletion(player, entry, puzzleId)
+            } else {
+                completeForGroup(player, entry, service, puzzleId, sharedKey)
             }
         }
 
@@ -164,10 +163,57 @@ fun handlePuzzleResult(
 }
 
 /**
- * Completion side effects for a player whose group solved the puzzle for them: `onComplete` and the
- * puzzle chain. The group fact is deliberately not written, it was credited once for the whole group.
+ * A member's accepted solve of a shared puzzle.
+ *
+ * Only the member who reserves the group resolution credits the fact, once for the whole group. The
+ * completion (message, `onComplete`, chain step) then goes to each member through
+ * [catchUpWithGroup], which claims it exactly once per member: the solver here, each online mate on
+ * their own entity thread, and each offline member when they come back.
  */
-fun deliverGroupCompletion(player: Player, entry: BasePuzzleObjectiveEntry, puzzleId: String) {
+private fun completeForGroup(
+    player: Player,
+    entry: BasePuzzleObjectiveEntry,
+    service: PuzzleService,
+    puzzleId: String,
+    key: SharedPuzzleKey,
+) {
+    val solve = service.resolveSharedSolve(key, player.uniqueId, entry.amount.get(player))
+    if (solve.creditsFact) creditFact(player, entry)
+    if (solve.solverOwedRound != null) deliverCompletion(player, entry, puzzleId)
+
+    // A member who lost the race finds the group resolved and only claims their own completion;
+    // the winner reaches every online mate.
+    if (!solve.creditsFact) return
+    entry.groupMatesOf(player).forEach { mate ->
+        PuzzleScheduler.runAtEntity(mate) { catchUpWithGroup(mate, entry, service, puzzleId, key) }
+    }
+}
+
+/**
+ * Aligns [member] with their group's resolution of a shared puzzle and delivers the completion they
+ * are still owed, if any. Idempotent: call it from the member's own thread whenever the group state
+ * may have moved (solve, join, reaching the puzzle).
+ */
+fun catchUpWithGroup(
+    member: Player,
+    entry: BasePuzzleObjectiveEntry,
+    service: PuzzleService,
+    puzzleId: String,
+    key: SharedPuzzleKey,
+) {
+    val owedRound = service.syncWithGroup(key, member.uniqueId, entry.amount.get(member))
+    if (owedRound != null) deliverCompletion(member, entry, puzzleId)
+}
+
+/** Raises the puzzle fact by `amount`; for a shared puzzle the fact is the group's. */
+private fun creditFact(player: Player, entry: BasePuzzleObjectiveEntry) {
+    val factEntry = entry.fact.get() ?: return
+    val current = factEntry.readForPlayersGroup(player).value
+    factEntry.write(player, current + entry.amount.get(player).coerceAtLeast(1))
+}
+
+private fun deliverCompletion(player: Player, entry: BasePuzzleObjectiveEntry, puzzleId: String) {
+    sendCompletionMessage(player, entry)
     entry.onComplete.triggerFor(player, context())
     get<PuzzleChainService>(PuzzleChainService::class.java).onPuzzleCompleted(player, puzzleId)
 }

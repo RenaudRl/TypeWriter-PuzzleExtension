@@ -5,10 +5,15 @@
 - `isShared` is now read. When it is on and the puzzle's `fact` has a group (a party, a team), every
   step, mistake, cooldown and the solve of one player is copied to the online players of that group,
   and the others get the completion message. Statistics and per-player boards stay personal.
-  Each member solved this way also gets their own `onComplete` and chain step, but the group fact is credited once.
-  A member who joins later is aligned with the group (an online mate who solved it, or the group fact having reached `amount`)
-  and cannot credit the fact a second time. Without a fact group nothing is shared. Coop Pressure is unchanged (it already completes for every
-  participant).
+  Without a fact group nothing is shared. Coop Pressure is unchanged (it already completes for every participant).
+- A shared puzzle is solved **by the group**, and the extension remembers it per (puzzle, group), in the Puzzle
+  artifact. The first member to finish reserves the solve (two members finishing at the same instant count once),
+  raises the fact by `amount` once, and every member receives the completion message, `onComplete` and the chain
+  step exactly once: online mates right away, a member who was away when they come back. Disconnecting, dying or
+  reconnecting never delivers it again, and the puzzle shows as solved for the whole group. Two shared puzzles on
+  the same fact no longer interfere. To make a shared puzzle playable again, reset it with
+  `/typewriter puzzle admin reset <player> <id>`: it reopens it for that player's group, and the next solve is
+  credited and rewarded once more.
 
 ## 0.5 — 2026-09-09
 

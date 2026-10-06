@@ -1,11 +1,11 @@
 package btcrenaud.puzzle
 
 import btcrenaud.puzzle.chain.PuzzleChainService
-import btcrenaud.puzzle.objective.alignWithGroup
 import btcrenaud.puzzle.objective.audienceRef
-import btcrenaud.puzzle.objective.deliverGroupCompletion
+import btcrenaud.puzzle.objective.catchUpWithGroup
+import btcrenaud.puzzle.objective.sharedKey
+import btcrenaud.puzzle.runtime.PuzzleScheduler
 import com.typewritermc.engine.paper.entry.AudienceManager
-import com.typewritermc.engine.paper.plugin
 import org.bukkit.entity.Player
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.EventHandler
@@ -44,21 +44,21 @@ class PuzzleListener : Listener {
     }
 
     /**
-     * A player who was away when their group solved a shared puzzle is brought in line with it, so they
-     * cannot solve it again and credit the group fact twice. The delay lets the engine load the player's
-     * facts first; the fact write guard still protects a solve made before that.
+     * A player who was away when their group solved a shared puzzle is brought in line with it and gets
+     * the completion they missed, once. The group resolution is persistent, so reconnecting again
+     * delivers nothing more. The delay lets the engine load the player's facts and group first.
      */
     @EventHandler(priority = EventPriority.MONITOR)
     fun onPlayerJoin(event: PlayerJoinEvent) {
         val player = event.player
-        player.scheduler.runDelayed(plugin, { alignSharedPuzzles(player) }, null, JOIN_ALIGNMENT_DELAY_TICKS)
+        PuzzleScheduler.runAtEntityLater(player, JOIN_ALIGNMENT_DELAY_TICKS) { catchUpSharedPuzzles(player) }
     }
 
-    private fun alignSharedPuzzles(player: Player) {
+    private fun catchUpSharedPuzzles(player: Player) {
+        if (!player.isOnline) return
         service.getAllPuzzleEntries().forEach { entry ->
-            if (alignWithGroup(entry, player, service, entry.id)) {
-                deliverGroupCompletion(player, entry, entry.id)
-            }
+            val key = entry.sharedKey(player, entry.id) ?: return@forEach
+            catchUpWithGroup(player, entry, service, entry.id, key)
         }
     }
 
