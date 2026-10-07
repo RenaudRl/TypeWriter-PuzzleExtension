@@ -3,11 +3,13 @@
 package btcrenaud.puzzle.commands
 
 import btcrenaud.puzzle.PuzzleService
+import btcrenaud.puzzle.PuzzleTexts
 import btcrenaud.puzzle.chain.PuzzleChainEntry
 import btcrenaud.puzzle.chain.PuzzleChainService
 import btcrenaud.puzzle.gui.PuzzleMenuEntry
 import btcrenaud.puzzle.objective.audienceRef
 import btcrenaud.puzzle.objective.reopenForGroup
+import btcrenaud.puzzle.tell
 import com.typewritermc.core.entries.Query
 import com.typewritermc.core.extension.annotations.TypewriterCommand
 import com.typewritermc.engine.paper.command.dsl.CommandTree
@@ -16,7 +18,6 @@ import com.typewritermc.engine.paper.command.dsl.sender
 import com.typewritermc.engine.paper.command.dsl.withPermission
 import com.typewritermc.engine.paper.command.dsl.word
 import com.typewritermc.engine.paper.entry.AudienceManager
-import net.kyori.adventure.text.minimessage.MiniMessage
 import org.bukkit.Bukkit
 import org.koin.java.KoinJavaComponent.get
 
@@ -26,6 +27,9 @@ import org.koin.java.KoinJavaComponent.get
  * All user-facing commands intentionally live below `/typewriter puzzle`
  * (and Typewriter's `/tw` alias). This keeps registration, permissions,
  * suggestions and lifecycle ownership inside Typewriter's Brigadier dispatcher.
+ *
+ * Every reply shown in game, the staff commands included, is a snippet of [PuzzleTexts]; only the
+ * server log stays literal.
  */
 @TypewriterCommand
 fun CommandTree.puzzleCommand() = literal("puzzle") {
@@ -34,7 +38,7 @@ fun CommandTree.puzzleCommand() = literal("puzzle") {
         if (menuEntry != null) {
             menuEntry.openForPlayer(player)
         } else {
-            player.sendMini("<red>No puzzle menu configured.")
+            player.tell(PuzzleTexts.noMenu)
         }
     }
 
@@ -45,13 +49,18 @@ fun CommandTree.puzzleCommand() = literal("puzzle") {
                 .sortedBy { it.id }
 
             if (entries.isEmpty()) {
-                sender.sendMini("<red>No puzzles configured.")
+                sender.tell(PuzzleTexts.listNone)
                 return@executes
             }
 
-            sender.sendMini("<gold>=== Available Puzzles ===")
+            sender.tell(PuzzleTexts.listHeader)
             entries.forEach { entry ->
-                sender.sendMini("<green>${entry.id} <gray>- ${entry.puzzleType.displayName}")
+                // The type name is a fixed word of the extension, so it is markup of the line, not typed text.
+                sender.tell(
+                    PuzzleTexts.listLine,
+                    values = mapOf("puzzle" to entry.id),
+                    markup = mapOf("type" to entry.puzzleType.displayName),
+                )
             }
         }
     }
@@ -75,7 +84,7 @@ fun CommandTree.puzzleCommand() = literal("puzzle") {
                     it.id == chainId() || it.name.equals(chainId(), ignoreCase = true)
                 }
                 if (chain == null) {
-                    player.sendMini("<red>Chain not found: <white>${chainId()}")
+                    player.tell(PuzzleTexts.chainNotFound, mapOf("chain" to chainId()))
                 } else {
                     startChain(player, chain)
                 }
@@ -124,7 +133,7 @@ fun CommandTree.puzzleCommand() = literal("puzzle") {
                 Bukkit.getOnlinePlayers().forEach { player -> detachAllPuzzleAudiences(player) }
                 get<PuzzleChainService>(PuzzleChainService::class.java).clearAllChains()
                 get<PuzzleService>(PuzzleService::class.java).clearAllRuntimeStates()
-                sender.sendMini("<green>Puzzle runtime states cleared.")
+                sender.tell(PuzzleTexts.reloadDone)
             }
         }
     }
@@ -135,17 +144,17 @@ fun startPuzzleForPlayer(player: org.bukkit.entity.Player, puzzleId: String): Bo
     val service = get<PuzzleService>(PuzzleService::class.java)
     val puzzleEntry = service.getPuzzleEntry(puzzleId)
     if (puzzleEntry == null) {
-        player.sendMini("<red>Puzzle not found: <white>$puzzleId")
+        player.tell(PuzzleTexts.puzzleNotFound, mapOf("puzzle" to puzzleId))
         return false
     }
     if (service.isSolved(player.uniqueId, puzzleId)) {
-        player.sendMini("<yellow>Puzzle already completed. Use <white>/typewriter puzzle admin reset ${player.name} $puzzleId<yellow> to replay it.")
+        player.tell(PuzzleTexts.startAlreadyCompleted, mapOf("player" to player.name, "puzzle" to puzzleId))
         return false
     }
 
     get<AudienceManager>(AudienceManager::class.java).addPlayerFor(player, puzzleEntry.audienceRef())
     player.closeInventory()
-    player.sendMini("<green>Starting puzzle: <white>${puzzleEntry.puzzleType.displayName}")
+    player.tell(PuzzleTexts.startStarted, markup = mapOf("type" to puzzleEntry.puzzleType.displayName))
     return true
 }
 
@@ -154,16 +163,16 @@ fun joinPuzzleForPlayer(player: org.bukkit.entity.Player, puzzleId: String): Boo
     val service = get<PuzzleService>(PuzzleService::class.java)
     val puzzleEntry = service.getPuzzleEntry(puzzleId)
     if (puzzleEntry == null) {
-        player.sendMini("<red>Puzzle not found: <white>$puzzleId")
+        player.tell(PuzzleTexts.puzzleNotFound, mapOf("puzzle" to puzzleId))
         return false
     }
     if (service.isSolved(player.uniqueId, puzzleId)) {
-        player.sendMini("<yellow>Puzzle already completed for you: <white>$puzzleId")
+        player.tell(PuzzleTexts.joinAlreadyCompleted, mapOf("puzzle" to puzzleId))
         return false
     }
 
     get<AudienceManager>(AudienceManager::class.java).addPlayerFor(player, puzzleEntry.audienceRef())
-    player.sendMini("<green>Joined puzzle: <white>${puzzleEntry.puzzleType.displayName}")
+    player.tell(PuzzleTexts.joinJoined, markup = mapOf("type" to puzzleEntry.puzzleType.displayName))
     return true
 }
 
@@ -172,20 +181,20 @@ fun stopPuzzleForPlayer(player: org.bukkit.entity.Player, puzzleId: String): Boo
     val service = get<PuzzleService>(PuzzleService::class.java)
     val puzzleEntry = service.getPuzzleEntry(puzzleId)
     if (puzzleEntry == null) {
-        player.sendMini("<red>Puzzle not found: <white>$puzzleId")
+        player.tell(PuzzleTexts.puzzleNotFound, mapOf("puzzle" to puzzleId))
         return false
     }
 
     val active = isPuzzleActive(player, puzzleEntry)
     val state = service.getExistingState(player.uniqueId, puzzleId)
     if (!active && state == null) {
-        player.sendMini("<gray>Puzzle is not active: <white>$puzzleId")
+        player.tell(PuzzleTexts.stopNotActive, mapOf("puzzle" to puzzleId))
         return false
     }
 
     detachPuzzle(player, puzzleEntry)
     get<PuzzleChainService>(PuzzleChainService::class.java).clearPlayerChains(player.uniqueId)
-    player.sendMini("<yellow>Stopped puzzle: <white>$puzzleId")
+    player.tell(PuzzleTexts.stopStopped, mapOf("puzzle" to puzzleId))
     return true
 }
 
@@ -193,23 +202,31 @@ fun stopPuzzleForPlayer(player: org.bukkit.entity.Player, puzzleId: String): Boo
 fun stopAllPuzzlesForPlayer(player: org.bukkit.entity.Player) {
     val stopped = detachAllPuzzleAudiences(player)
     get<PuzzleChainService>(PuzzleChainService::class.java).clearPlayerChains(player.uniqueId)
-    player.sendMini(if (stopped == 0) "<gray>No active puzzle." else "<yellow>Stopped <white>$stopped <yellow>puzzle(s).")
+    if (stopped == 0) {
+        player.tell(PuzzleTexts.stopAllNone)
+    } else {
+        player.tell(PuzzleTexts.stopAllStopped, mapOf("count" to stopped.toString()))
+    }
 }
 
 private fun showPuzzleStatus(player: org.bukkit.entity.Player) {
     val service = get<PuzzleService>(PuzzleService::class.java)
-    player.sendMini("<gold>=== Puzzle Status ===")
+    player.tell(PuzzleTexts.statusHeader)
     service.getAllPuzzleEntries().sortedBy { it.id }.forEach { entry ->
         val state = service.getExistingState(player.uniqueId, entry.id)
         val active = isPuzzleActive(player, entry)
         val status = when {
-            active -> "<green>ACTIVE"
-            state?.solved == true -> "<aqua>COMPLETED"
-            state != null -> "<yellow>STOPPED"
-            else -> "<gray>INACTIVE"
+            active -> PuzzleTexts.statusActive
+            state?.solved == true -> PuzzleTexts.statusCompleted
+            state != null -> PuzzleTexts.statusStopped
+            else -> PuzzleTexts.statusInactive
         }
         val progress = state?.progress ?: 0
-        player.sendMini("<gray>${entry.id}: $status <dark_gray>progress=$progress")
+        player.tell(
+            PuzzleTexts.statusLine,
+            values = mapOf("puzzle" to entry.id, "progress" to progress.toString()),
+            markup = mapOf("status" to status),
+        )
     }
 }
 
@@ -243,54 +260,58 @@ private fun detachAllPuzzleAudiences(player: org.bukkit.entity.Player): Int {
 private fun startChain(player: org.bukkit.entity.Player, chain: PuzzleChainEntry) {
     val chainService = get<PuzzleChainService>(PuzzleChainService::class.java)
     if (!chainService.startChain(player, chain)) {
-        player.sendMini("<red>Chain is invalid or contains unresolved puzzles: <white>${chain.id}")
+        player.tell(PuzzleTexts.chainInvalid, mapOf("chain" to chain.id))
         return
     }
 
     val firstPuzzle = chain.resolvePuzzles().firstOrNull()
     if (firstPuzzle == null) {
-        player.sendMini("<red>Chain has no resolvable puzzle entries.")
+        player.tell(PuzzleTexts.chainEmpty)
         return
     }
 
     get<AudienceManager>(AudienceManager::class.java).addPlayerFor(player, firstPuzzle.audienceRef())
     player.closeInventory()
-    player.sendMini("<green>Starting puzzle chain: <white>${chain.name.ifBlank { chain.id }}")
+    player.tell(PuzzleTexts.chainStarted, mapOf("chain" to chain.name.ifBlank { chain.id }))
 }
 
 private fun showLeaderboard(player: org.bukkit.entity.Player, puzzleId: String) {
     val service = get<PuzzleService>(PuzzleService::class.java)
     if (service.getPuzzleEntry(puzzleId) == null) {
-        player.sendMini("<red>Puzzle not found: <white>$puzzleId")
+        player.tell(PuzzleTexts.puzzleNotFound, mapOf("puzzle" to puzzleId))
         return
     }
 
     val stats = service.getStats(player.uniqueId, puzzleId)
-    player.sendMini("<gold>=== Puzzle Stats: <white>$puzzleId <gold>===")
-    player.sendMini("<gray>Attempts: <white>${stats.attempts}")
-    player.sendMini("<gray>Solves: <white>${stats.solves}")
+    player.tell(PuzzleTexts.statsHeader, mapOf("puzzle" to puzzleId))
+    player.tell(PuzzleTexts.statsAttempts, mapOf("attempts" to stats.attempts.toString()))
+    player.tell(PuzzleTexts.statsSolves, mapOf("solves" to stats.solves.toString()))
     if (stats.bestTimeMs > 0) {
-        player.sendMini("<gray>Best time: <white>${stats.bestTimeMs / 1000.0}s")
+        player.tell(PuzzleTexts.statsBestTime, mapOf("seconds" to (stats.bestTimeMs / 1000.0).toString()))
     }
-    player.sendMini("<gold>--- Leaderboard ---")
+    player.tell(PuzzleTexts.leaderboardHeader)
     service.leaderboard(puzzleId).forEachIndexed { index, row ->
         val name = Bukkit.getOfflinePlayer(row.playerId).name ?: row.playerId.toString().take(8)
-        val best = if (row.bestTimeMs > 0L) " ${row.bestTimeMs / 1000.0}s" else ""
-        player.sendMini("<gray>#${index + 1} <white>$name <gray>- <white>${row.solves} solves<gray>$best")
+        val values = mapOf("rank" to (index + 1).toString(), "player" to name, "solves" to row.solves.toString())
+        if (row.bestTimeMs > 0L) {
+            player.tell(PuzzleTexts.leaderboardLineTimed, values + ("seconds" to (row.bestTimeMs / 1000.0).toString()))
+        } else {
+            player.tell(PuzzleTexts.leaderboardLine, values)
+        }
     }
 }
 
 private fun resetPuzzle(sender: org.bukkit.command.CommandSender, targetName: String, puzzleId: String) {
     val target = Bukkit.getPlayerExact(targetName)
     if (target == null) {
-        sender.sendMini("<red>Player not found: <white>$targetName")
+        sender.tell(PuzzleTexts.resetPlayerNotFound, mapOf("player" to targetName))
         return
     }
 
     val service = get<PuzzleService>(PuzzleService::class.java)
     val puzzle = service.getPuzzleEntry(puzzleId)
     if (puzzle == null) {
-        sender.sendMini("<red>Puzzle not found: <white>$puzzleId")
+        sender.tell(PuzzleTexts.puzzleNotFound, mapOf("puzzle" to puzzleId))
         return
     }
 
@@ -306,11 +327,10 @@ private fun resetPuzzle(sender: org.bukkit.command.CommandSender, targetName: St
         manager.removePlayerFor(member, puzzle.audienceRef())
         manager.addPlayerFor(member, puzzle.audienceRef())
     }
-    // Hardcoded on purpose: admin command feedback, in a file whose every message is already literal.
-    val scope = if (reopened.isEmpty()) "" else " <green>and its group (<white>${members.size}<green> online)"
-    sender.sendMini("<green>Reset puzzle <white>$puzzleId <green>for <white>${target.name}$scope")
-}
-
-private fun org.bukkit.command.CommandSender.sendMini(message: String) {
-    sendMessage(MiniMessage.miniMessage().deserialize(message))
+    val values = mapOf("puzzle" to puzzleId, "player" to target.name)
+    if (reopened.isEmpty()) {
+        sender.tell(PuzzleTexts.resetDone, values)
+    } else {
+        sender.tell(PuzzleTexts.resetDoneGroup, values + ("count" to members.size.toString()))
+    }
 }

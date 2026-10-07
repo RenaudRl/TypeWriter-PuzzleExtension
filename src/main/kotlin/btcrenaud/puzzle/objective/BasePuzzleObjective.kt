@@ -3,7 +3,9 @@ package btcrenaud.puzzle.objective
 import btcrenaud.puzzle.PuzzleResult
 import btcrenaud.puzzle.PuzzleService
 import btcrenaud.puzzle.PuzzleType
+import btcrenaud.puzzle.PuzzleTexts
 import btcrenaud.puzzle.SharedPuzzleKey
+import btcrenaud.puzzle.renderPuzzleText
 import btcrenaud.puzzle.chain.PuzzleChainService
 import btcrenaud.puzzle.runtime.PuzzleScheduler
 import com.typewritermc.core.entries.Ref
@@ -16,7 +18,6 @@ import com.typewritermc.engine.paper.entry.entries.AudienceEntry
 import com.typewritermc.engine.paper.entry.entries.CachableFactEntry
 import com.typewritermc.engine.paper.entry.entries.Var
 import com.typewritermc.engine.paper.entry.triggerFor
-import net.kyori.adventure.text.minimessage.MiniMessage
 import org.bukkit.entity.Player
 import org.koin.java.KoinJavaComponent.get
 import kotlin.math.ceil
@@ -41,7 +42,7 @@ interface BasePuzzleObjectiveEntry {
      *
      * Blank disables the message. It is only emitted for a transition that
      * [PuzzleService.applyResult] actually accepted, so a duplicated event or a
-     * re-entered interaction never sends it twice.
+     * re-entered interaction never sends it twice. Entries expose it as an editor field.
      */
     val completionMessage: Var<String>
 
@@ -69,8 +70,8 @@ interface BasePuzzleObjectiveEntry {
 /** Default detection radius applied to every puzzle entry. */
 const val DEFAULT_PUZZLE_ACTIVATION_RADIUS: Double = 16.0
 
-/** Default used by every entry so existing pages keep working without edits. */
-const val DEFAULT_PUZZLE_COMPLETION_MESSAGE: String = "<green>Puzzle complété !"
+/** Default used by every entry; a page that already stores its own message keeps it. */
+const val DEFAULT_PUZZLE_COMPLETION_MESSAGE: String = "<green>Puzzle completed!"
 
 /** Builds a runtime reference without requiring a concrete objective class at the call site. */
 fun BasePuzzleObjectiveEntry.audienceRef(): Ref<AudienceEntry> =
@@ -144,11 +145,7 @@ fun handlePuzzleResult(
             // This branch used to be silent, which is how a puzzle out of
             // attempts looked identical to a broken one: every interaction
             // re-armed the cooldown and the player only saw a wait message.
-            player.sendMessage(
-                MiniMessage.miniMessage().deserialize(
-                    "<red>Trop d'erreurs — relance le puzzle pour réessayer.",
-                ),
-            )
+            player.sendMessage(renderPuzzleText(player, PuzzleTexts.maxAttempts))
             entry.onFail.triggerFor(player, context())
             chainService.onPuzzleFailed(player, puzzleId)
         }
@@ -232,21 +229,22 @@ fun notifyCooldown(
     val remaining = service.remainingCooldownMillis(player.uniqueId, puzzleId)
     if (remaining <= 0L) return
     val seconds = ceil(remaining / 1000.0).toInt().coerceAtLeast(1)
-    player.sendActionBar(
-        MiniMessage.miniMessage().deserialize("<red>Puzzle en attente — <white>${seconds}s"),
-    )
+    player.sendActionBar(renderPuzzleText(player, PuzzleTexts.cooldownWait, mapOf("seconds" to seconds.toString())))
 }
 
-/** Sends an already-formatted MiniMessage line on the action bar. */
-fun notifyProgress(player: Player, message: String) {
+/**
+ * Sends [message], a text the admin wrote in an entry field, on the action bar: `{name}` placeholders filled from
+ * [values], then PlaceholderAPI. A blank message sends nothing, which is how an admin turns it off.
+ */
+fun notifyProgress(player: Player, message: String, values: Map<String, String> = emptyMap()) {
     if (message.isBlank()) return
-    player.sendActionBar(MiniMessage.miniMessage().deserialize(message))
+    player.sendActionBar(renderPuzzleText(player, message, values))
 }
 
 private fun sendCompletionMessage(player: Player, entry: BasePuzzleObjectiveEntry) {
     val message = entry.completionMessage.get(player)
     if (message.isBlank()) return
-    player.sendMessage(MiniMessage.miniMessage().deserialize(message))
+    player.sendMessage(renderPuzzleText(player, message))
 }
 
 private fun sendHintIfEnabled(
@@ -258,9 +256,12 @@ private fun sendHintIfEnabled(
     if (!entry.showHints.get(player)) return
     val state = service.getState(player.uniqueId, puzzleId)
     val message = entry.hintMessage.get(player)
-        .replace("{progress}", state.progress.toString())
-        .replace("{total}", entry.amount.get(player).coerceAtLeast(1).toString())
-    player.sendMessage(MiniMessage.miniMessage().deserialize(message))
+    if (message.isBlank()) return
+    val values = mapOf(
+        "progress" to state.progress.toString(),
+        "total" to entry.amount.get(player).coerceAtLeast(1).toString(),
+    )
+    player.sendMessage(renderPuzzleText(player, message, values))
 }
 
 

@@ -15,7 +15,9 @@ import btcrenaud.puzzle.render.PuzzleRenderers
 import com.typewritermc.core.entries.Ref
 import com.typewritermc.core.entries.emptyRef
 import com.typewritermc.core.extension.annotations.Entry
+import com.typewritermc.core.extension.annotations.Colored
 import com.typewritermc.core.extension.annotations.Help
+import com.typewritermc.core.extension.annotations.Placeholder
 import com.typewritermc.core.extension.annotations.Tags
 import com.typewritermc.core.utils.point.Position
 import com.typewritermc.engine.paper.entry.Criteria
@@ -55,7 +57,13 @@ class LeverOrderEntry(
     override val maxAttempts: Var<Int> = ConstVar(0),
     override val resetOnWrong: Var<Boolean> = ConstVar(true),
     override val showHints: Var<Boolean> = ConstVar(true),
+    @Help("Chat message sent after each step of the puzzle when hints are on. {progress} is the steps done, {total} the steps needed. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
     override val hintMessage: Var<String> = ConstVar("<yellow>Flip the levers in the correct order! {progress}/{total}"),
+    @Help("Chat message sent once to the player who solves the puzzle. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
     override val completionMessage: Var<String> = ConstVar(DEFAULT_PUZZLE_COMPLETION_MESSAGE),
     override val onStart: Ref<TriggerableEntry> = emptyRef(),
     override val onComplete: Ref<TriggerableEntry> = emptyRef(),
@@ -77,6 +85,10 @@ class LeverOrderEntry(
     val wrongSound: Sound = Sound(soundId = DefaultSoundId("minecraft:block.note_block.bass")),
     @Help("Sound played when puzzle is solved.")
     val solveSound: Sound = Sound(soundId = DefaultSoundId("minecraft:ui.toast.challenge_complete")),
+    @Help("Action bar text shown when a lever is flipped out of order and the levers are reset. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
+    val wrongOrderMessage: Var<String> = ConstVar("<red>Wrong order — the levers have been reset."),
 
     override val criteria: List<Criteria> = emptyList(),
 
@@ -207,7 +219,7 @@ class LeverOrderDisplay(
             wrongSound.play(player, null)
             handlePuzzleResult(PuzzleResult.WRONG_RESET, player, entry, service, puzzleId)
 
-            notifyProgress(player, "<red>Mauvais ordre — les leviers sont réinitialisés.")
+            notifyProgress(player, entry.wrongOrderMessage.get(player))
             nextExpected[player.uniqueId] = 0
             activated.clear()
             leverDefs.forEach { definition ->

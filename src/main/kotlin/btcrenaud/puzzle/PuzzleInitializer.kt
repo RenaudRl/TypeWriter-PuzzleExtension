@@ -48,6 +48,8 @@ class PuzzleInitializer : Initializable {
     override suspend fun initialize() {
         logger.info("Initializing Puzzle extension...")
 
+        PuzzleTexts.registerAll()
+
         // Load persisted state
         service.loadFromArtifact()
 

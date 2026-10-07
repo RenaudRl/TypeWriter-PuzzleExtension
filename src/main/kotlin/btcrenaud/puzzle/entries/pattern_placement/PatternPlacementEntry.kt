@@ -15,7 +15,9 @@ import btcrenaud.puzzle.render.PuzzleRenderers
 import com.typewritermc.core.entries.Ref
 import com.typewritermc.core.entries.emptyRef
 import com.typewritermc.core.extension.annotations.Entry
+import com.typewritermc.core.extension.annotations.Colored
 import com.typewritermc.core.extension.annotations.Help
+import com.typewritermc.core.extension.annotations.Placeholder
 import com.typewritermc.core.extension.annotations.Tags
 import com.typewritermc.core.utils.point.Position
 import com.typewritermc.engine.paper.entry.Criteria
@@ -55,7 +57,13 @@ class PatternPlacementEntry(
     override val maxAttempts: Var<Int> = ConstVar(0),
     override val resetOnWrong: Var<Boolean> = ConstVar(false),
     override val showHints: Var<Boolean> = ConstVar(true),
+    @Help("Chat message sent after each step of the puzzle when hints are on. {progress} is the steps done, {total} the steps needed. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
     override val hintMessage: Var<String> = ConstVar("<yellow>Place blocks in the correct pattern! {progress}/{total}"),
+    @Help("Chat message sent once to the player who solves the puzzle. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
     override val completionMessage: Var<String> = ConstVar(DEFAULT_PUZZLE_COMPLETION_MESSAGE),
     override val onStart: Ref<TriggerableEntry> = emptyRef(),
     override val onComplete: Ref<TriggerableEntry> = emptyRef(),
@@ -87,6 +95,10 @@ class PatternPlacementEntry(
     val wrongSound: Sound = Sound(soundId = DefaultSoundId("minecraft:block.note_block.bass")),
     @Help("Sound played when the pattern is fully matched.")
     val solveSound: Sound = Sound(soundId = DefaultSoundId("minecraft:ui.toast.challenge_complete")),
+    @Help("Action bar text shown after each block placed in the right slot. {progress} is the slots filled, {total} the slots of the pattern. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
+    val progressMessage: Var<String> = ConstVar("<green>Pattern <white>{progress}/{total}"),
 
     override val criteria: List<Criteria> = emptyList(),
 
@@ -242,7 +254,11 @@ class PatternPlacementDisplay(
             placed.add(gridIndex)
             correctSound.play(player, null)
             handlePuzzleResult(PuzzleResult.STEP_CORRECT, player, entry, service, puzzleId)
-            notifyProgress(player, "<green>Motif <white>${placed.size}/$totalSlots")
+            notifyProgress(
+                player,
+                entry.progressMessage.get(player),
+                mapOf("progress" to placed.size.toString(), "total" to totalSlots.toString()),
+            )
 
             player.spawnParticle(
                 Particle.HAPPY_VILLAGER,

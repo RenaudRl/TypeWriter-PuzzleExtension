@@ -13,7 +13,9 @@ import btcrenaud.puzzle.objective.notifyProgress
 import com.typewritermc.core.entries.Ref
 import com.typewritermc.core.entries.emptyRef
 import com.typewritermc.core.extension.annotations.Entry
+import com.typewritermc.core.extension.annotations.Colored
 import com.typewritermc.core.extension.annotations.Help
+import com.typewritermc.core.extension.annotations.Placeholder
 import com.typewritermc.core.extension.annotations.Tags
 import com.typewritermc.core.utils.point.Position
 import com.typewritermc.engine.paper.entry.Criteria
@@ -56,7 +58,13 @@ class ItemFrameEntry(
     override val maxAttempts: Var<Int> = ConstVar(0),
     override val resetOnWrong: Var<Boolean> = ConstVar(false),
     override val showHints: Var<Boolean> = ConstVar(true),
+    @Help("Chat message sent after each step of the puzzle when hints are on. {progress} is the steps done, {total} the steps needed. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
     override val hintMessage: Var<String> = ConstVar("<yellow>Rotate the item frames to the correct angles! {progress}/{total}"),
+    @Help("Chat message sent once to the player who solves the puzzle. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
     override val completionMessage: Var<String> = ConstVar(DEFAULT_PUZZLE_COMPLETION_MESSAGE),
     override val onStart: Ref<TriggerableEntry> = emptyRef(),
     override val onComplete: Ref<TriggerableEntry> = emptyRef(),
@@ -80,6 +88,30 @@ class ItemFrameEntry(
     val correctSound: Sound = Sound(soundId = DefaultSoundId("minecraft:block.note_block.chime")),
     @Help("Sound played on puzzle completion.")
     val solveSound: Sound = Sound(soundId = DefaultSoundId("minecraft:ui.toast.challenge_complete")),
+    @Help("Action bar text shown to a player when a target position holds no item frame (a mistake of the entry). {x}, {y} and {z} are the block coordinates of the target. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
+    val missingFrameMessage: Var<String> = ConstVar("<red>No item frame at <white>{x} {y} {z}"),
+    @Help("Action bar text shown when the frame holds an item other than the required one. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
+    val wrongItemMessage: Var<String> = ConstVar("<red>That is not the right item in the frame."),
+    @Help("Action bar text shown when the player clicks a frame whose item is already being inserted. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
+    val insertingMessage: Var<String> = ConstVar("<gray>Inserting the item…"),
+    @Help("Action bar text shown when the player clicks an empty frame without holding the required item. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
+    val missingItemMessage: Var<String> = ConstVar("<yellow>First place the requested item in the frame."),
+    @Help("Action bar text shown once the required item is placed in the frame. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
+    val itemPlacedMessage: Var<String> = ConstVar("<green>Item placed — rotate the frame."),
+    @Help("Action bar text shown after each rotation that is not the right one yet. {current} is the rotation reached (from 1), {total} the number of rotations of a frame. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
+    val rotationMessage: Var<String> = ConstVar("<gray>Rotation {current}/{total}"),
 
     override val criteria: List<Criteria> = emptyList(),
 
@@ -160,7 +192,12 @@ class ItemFrameDisplay(
                 PuzzleScheduler.runAtEntity(player) {
                     notifyProgress(
                         player,
-                        "<red>Aucun cadre en <white>${target.blockX} ${target.blockY} ${target.blockZ}",
+                        entry.missingFrameMessage.get(player),
+                        mapOf(
+                            "x" to target.blockX.toString(),
+                            "y" to target.blockY.toString(),
+                            "z" to target.blockZ.toString(),
+                        ),
                     )
                 }
             }
@@ -229,7 +266,7 @@ class ItemFrameDisplay(
         pendingInserts.remove(frameKey)
 
         if (itemRequired && entity.item.type != requiredMaterial) {
-            notifyProgress(player, "<red>Ce n'est pas le bon objet dans le cadre.")
+            notifyProgress(player, entry.wrongItemMessage.get(player))
             handlePuzzleResult(PuzzleResult.WRONG_RESET, player, entry, service, puzzleId)
             return
         }
@@ -247,13 +284,13 @@ class ItemFrameDisplay(
         if (!pendingInserts.add(frameKey)) {
             // An insertion is already scheduled for this frame. Reading a stale
             // AIR here must not make the puzzle ask for a second item.
-            notifyProgress(player, "<gray>Insertion en cours…")
+            notifyProgress(player, entry.insertingMessage.get(player))
             return
         }
 
         if (player.inventory.itemInMainHand.type != requiredMaterial) {
             pendingInserts.remove(frameKey)
-            notifyProgress(player, "<yellow>Place d'abord l'objet demandé dans le cadre.")
+            notifyProgress(player, entry.missingItemMessage.get(player))
             return
         }
 
@@ -276,7 +313,7 @@ class ItemFrameDisplay(
             }
         }
         rotateSound.play(player, null)
-        notifyProgress(player, "<green>Objet placé — fais tourner le cadre.")
+        notifyProgress(player, entry.itemPlacedMessage.get(player))
     }
 
     /**
@@ -302,7 +339,11 @@ class ItemFrameDisplay(
 
         if (nextRotation != targetRotation) {
             playerFrameState[frameIndex] = false
-            notifyProgress(player, "<gray>Rotation ${nextRotation + 1}/${rotations.size}")
+            notifyProgress(
+                player,
+                entry.rotationMessage.get(player),
+                mapOf("current" to (nextRotation + 1).toString(), "total" to rotations.size.toString()),
+            )
             return
         }
 

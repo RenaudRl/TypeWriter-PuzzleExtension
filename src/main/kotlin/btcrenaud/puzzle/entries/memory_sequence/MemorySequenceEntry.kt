@@ -16,7 +16,9 @@ import btcrenaud.puzzle.render.PuzzleRenderers
 import com.typewritermc.core.entries.Ref
 import com.typewritermc.core.entries.emptyRef
 import com.typewritermc.core.extension.annotations.Entry
+import com.typewritermc.core.extension.annotations.Colored
 import com.typewritermc.core.extension.annotations.Help
+import com.typewritermc.core.extension.annotations.Placeholder
 import com.typewritermc.core.extension.annotations.Tags
 import com.typewritermc.core.utils.point.Position
 import com.typewritermc.engine.paper.entry.Criteria
@@ -56,7 +58,13 @@ class MemorySequenceEntry(
     override val maxAttempts: Var<Int> = ConstVar(0),
     override val resetOnWrong: Var<Boolean> = ConstVar(true),
     override val showHints: Var<Boolean> = ConstVar(true),
+    @Help("Chat message sent after each step of the puzzle when hints are on. {progress} is the steps done, {total} the steps needed. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
     override val hintMessage: Var<String> = ConstVar("<yellow>Repeat the sequence! {progress}/{total}"),
+    @Help("Chat message sent once to the player who solves the puzzle. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
     override val completionMessage: Var<String> = ConstVar(DEFAULT_PUZZLE_COMPLETION_MESSAGE),
     override val onStart: Ref<TriggerableEntry> = emptyRef(),
     override val onComplete: Ref<TriggerableEntry> = emptyRef(),
@@ -83,6 +91,18 @@ class MemorySequenceEntry(
     val highlightMaterial: Var<Material> = ConstVar(Material.GLOWSTONE),
     @Help("Sound played when the puzzle is solved.")
     val solveSound: Sound = Sound(soundId = DefaultSoundId("minecraft:ui.toast.challenge_complete")),
+    @Help("Action bar text shown while the sequence plays, and when the player clicks before it ends. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
+    val memorizeMessage: Var<String> = ConstVar("<gold>Memorize the sequence…"),
+    @Help("Action bar text shown when the sequence ends and the player may click. {progress} is the steps done (0), {total} the length of the sequence. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
+    val yourTurnMessage: Var<String> = ConstVar("<green>Your turn! <white>{progress}/{total}"),
+    @Help("Action bar text shown after each correct click. {progress} is the steps done, {total} the length of the sequence. Leave it empty to send nothing.")
+    @Placeholder
+    @Colored
+    val stepCorrectMessage: Var<String> = ConstVar("<green>Well done! <white>{progress}/{total}"),
 
     override val criteria: List<Criteria> = emptyList(),
 
@@ -185,7 +205,7 @@ class MemorySequenceDisplay(
     private fun displaySequence(player: Player, sequence: List<Int>) {
         if (player.isDead) return
 
-        notifyProgress(player, "<gold>Mémorise la séquence…")
+        notifyProgress(player, entry.memorizeMessage.get(player))
 
         val highlight = highlightMaterial.get(player)
         val highlightTicks = highlightDuration.get(player).coerceAtLeast(1L)
@@ -210,7 +230,11 @@ class MemorySequenceDisplay(
         val totalDelay = sequence.size * (highlightTicks + gapTicks) + inputDelayTicks
         schedule(player, totalDelay + 1) {
             canInput[player.uniqueId] = true
-            notifyProgress(player, "<green>À toi ! <white>0/${sequence.size}")
+            notifyProgress(
+                player,
+                entry.yourTurnMessage.get(player),
+                mapOf("progress" to "0", "total" to sequence.size.toString()),
+            )
         }
     }
 
@@ -256,7 +280,7 @@ class MemorySequenceDisplay(
             return true
         }
         if (canInput[player.uniqueId] != true) {
-            notifyProgress(player, "<gold>Mémorise la séquence…")
+            notifyProgress(player, entry.memorizeMessage.get(player))
             return true
         }
 
@@ -282,7 +306,11 @@ class MemorySequenceDisplay(
             } else {
                 playerProgress[player.uniqueId] = newStep
                 handlePuzzleResult(PuzzleResult.STEP_CORRECT, player, entry, service, puzzleId)
-                notifyProgress(player, "<green>Bien joué ! <white>$newStep/${sequence.size}")
+                notifyProgress(
+                    player,
+                    entry.stepCorrectMessage.get(player),
+                    mapOf("progress" to newStep.toString(), "total" to sequence.size.toString()),
+                )
             }
         } else {
             handlePuzzleResult(PuzzleResult.WRONG_RESET, player, entry, service, puzzleId)
