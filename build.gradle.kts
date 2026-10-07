@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "btcrenaud"
-version = "0.5"
+version = "0.6"
 
 base {
     archivesName.set("PuzzleExtension")
