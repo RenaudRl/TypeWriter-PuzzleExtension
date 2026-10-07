@@ -2,7 +2,8 @@
 
 ![Java Version](https://img.shields.io/badge/Java-21-orange)
 ![Build Status](https://img.shields.io/badge/build-passing-brightgreen)
-![Target](https://img.shields.io/badge/Target-Paper%20/%20Folia-blue)
+![Target](https://img.shields.io/badge/Target-Paper-blue)
+![Typewriter](https://img.shields.io/badge/Typewriter-0.9.0--beta--177-purple)
 
 **Puzzle Extension** adds nine reusable puzzle objectives to **TypeWriter**. Each puzzle renders
 its board client-side, tracks progress per player, and drives the usual TypeWriter surface: facts,
@@ -27,19 +28,26 @@ visual is a packet sent to one player, and the real blocks stay untouched.
 | `puzzle_combination_lock` | Presses buttons in the order of a code. |
 | `puzzle_pedestal` | Offers a required item on a pedestal. |
 
-Three support entries complete the surface: `puzzle_chain` (complete a set of puzzles),
-`puzzle_artifact` (persistent progress and statistics) and `puzzle_menu` (an in-game menu listing
-the configured puzzles).
+Five support entries complete the surface: `puzzle_chain` (complete a set of puzzles),
+`puzzle_artifact` (persistent progress, statistics and shared completions), `puzzle_menu` (an in-game
+menu listing the configured puzzles), and the facts `puzzle_solved_fact` and `puzzle_active_fact`.
 
 ## Commands
 
-Puzzle commands live under TypeWriter's own command tree:
+Puzzle commands live under TypeWriter's own command tree (`/typewriter` or `/tw`):
 
-```
-/typewriter puzzle
-/typewriter puzzle status
-/typewriter puzzle start <entry>
-```
+| Command | Permission | Description |
+| --- | --- | --- |
+| `/typewriter puzzle` | none | Open the puzzle menu (needs a `puzzle_menu` entry). |
+| `/typewriter puzzle list` | none | List the configured puzzles. |
+| `/typewriter puzzle start <id>` / `join <id>` | none | Start or join a puzzle. |
+| `/typewriter puzzle chain <id>` | none | Start a puzzle chain. |
+| `/typewriter puzzle leaderboard <id>` | none | Show the leaderboard of a puzzle. |
+| `/typewriter puzzle status` | none | Show your puzzle status. |
+| `/typewriter puzzle stop [id]` | none | Stop one puzzle, or all of yours. |
+| `/typewriter puzzle close` | none | Close the open menu. |
+| `/typewriter puzzle admin reset <player> <id>` | `puzzle.admin` | Reset a puzzle for a player. For a shared puzzle it reopens it for the whole group. |
+| `/typewriter puzzle admin reload` | `puzzle.admin` | Clear the runtime states of puzzles and chains. |
 
 There is no standalone `/puzzle` command.
 
@@ -59,7 +67,7 @@ Every puzzle entry shares the objective options below.
 | `onStart` / `onComplete` / `onFail` / `onTimeout` / `onLifespanExpire` | TriggerableEntry refs. |
 | `fact` | Fact incremented by `amount` on completion. |
 | `lifespan` | Seconds before the puzzle expires regardless of activity. |
-| `isShared` | Whether the puzzle state is shared by the audience. |
+| `isShared` | Shares the progression of a group, the group set on the puzzle's `fact`. See below. |
 | `activationRadius` | Detection radius in blocks around the puzzle positions. `0` keeps the world check only. |
 
 ## Behaviour worth knowing
@@ -80,6 +88,18 @@ that is already solved is never reopened, so completion stays idempotent.
 are all emitted from a single accepted transition, so a duplicated interaction event cannot trigger
 them twice. The message goes to the player who completed the puzzle.
 
+**Shared puzzles (`isShared`).** The group is the one of the puzzle's `fact`: a step, a mistake or the
+solve by one member applies to the others, so the fact needs a group and has no effect without one
+(`puzzle_coop_pressure` is never shared this way). The first solve counts for the group: the fact is
+raised once, and each member gets the completion message, `onComplete` and the chain step once; a
+member who was away gets them on return. Boards stay per player. A player gets the completion of a
+puzzle at most once, even when changing group, until an admin reset concerns them
+(`/typewriter puzzle admin reset <player> <id>`).
+
+**A shared puzzle needs a Puzzle Artifact.** Group completions are stored in `puzzle_artifact`.
+Without it, a restart pays the completion again, and going back to an older build loses the shared
+record. Create one `puzzle_artifact` entry and keep its `artifactId` stable after publication.
+
 **Client-side visuals are replayed, not assumed.** A block change sent to a client that has not
 received the chunk yet is discarded, and a chunk delivered afterwards carries the real world state.
 The renderer tracks what it sent and replays it after chunk delivery, after a respawn or world
@@ -97,7 +117,7 @@ position the player is told, and the position is logged as a warning.
 
 ## Requirements
 
-- Paper or Folia, Minecraft 1.21.x
+- Paper, Minecraft 1.21.x (API 1.21.11)
 - Java 21
 - TypeWriter engine `0.9.0-beta-177`
 
@@ -111,7 +131,8 @@ Full documentation available at [BTC Studio Docs](https://docs.borntocraftstudio
 ./gradlew :TypeWriter-PuzzleExtension:build
 ```
 
-The extension jar is produced in `build/libs/`.
+Run it from the `ExtensionsPublics` checkout (this module has no Gradle wrapper of its own). The
+extension jar is produced in `build/libs/`.
 
 ---
 
