@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6 — 2026-10-08
 
 - Laser grid: new `maxBeamLength` field (default 64 blocks; 0 or less means the default, never unlimited).
   A beam used to run on through air until it hit a solid block. It also never reads a block of an
