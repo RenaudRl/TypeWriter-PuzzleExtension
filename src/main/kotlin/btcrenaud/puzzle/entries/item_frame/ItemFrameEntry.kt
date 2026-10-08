@@ -218,6 +218,7 @@ class ItemFrameDisplay(
         if (player !in this) return
         if (event.hand != EquipmentSlot.HAND) return
         if (player.isDead) return
+        if (isPuzzleSolved(player)) return
 
         val entity = event.rightClicked
         if (entity !is ItemFrame) return

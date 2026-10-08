@@ -224,6 +224,8 @@ class PedestalOfferingDisplay(
     fun onEntityPickupItem(event: EntityPickupItemEvent) {
         val player = event.entity as? Player ?: return
         if (player !in this || player.isDead) return
+        // A solved pedestal must not swallow the pickup of the item it asked for.
+        if (isPuzzleSolved(player)) return
         if (!isWithinPickupRadius(player, event.item.location)) return
 
         val required = requiredItem.get(player)
