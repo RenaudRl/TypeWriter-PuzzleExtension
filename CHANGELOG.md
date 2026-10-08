@@ -36,6 +36,12 @@
 - **Fixed: a solved puzzle swallowed the clicks of its levers and buttons** whenever the player was back in
   its audience (a filter that flapped, a rejoin). A solved Block Push, Combination Lock, Lever Order or
   Laser Grid is now inert: no board, no cancelled interaction.
+- **Fixed (Memory, Pattern, Item Frame, Pedestal):** the same board replay after a cancelled click (Memory
+  buttons, Pattern grid, rejected placements) and the same inert-once-solved rule. A solved Pedestal no longer
+  swallows the pickup of its item.
+- **Fixed (Block Push): a refused push counted a wrong attempt on every click.** It now counts once per block
+  and target cell until a push succeeds, so holding the click on a wall no longer burns `maxAttempts`.
+- **Block Push `allowPull`** has no effect (pulling is not implemented); its help now says so.
 - **Combination Lock:** the numbering was already from 0 (the first listed position is digit 0) and still
   is; the help of `digits` and `code` now says so with an example. A code value outside the digits made
   the lock ignore every press without a word; the server log now names it.
