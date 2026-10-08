@@ -20,6 +20,26 @@
   concerns the player (their group, or a group that recorded them) lets them receive the next completion again.
   Stored in the same artifact, no schema change; an older artifact counts as served whoever it shows as delivered to.
 
+- **Fixed: a client-side block vanished when its click was cancelled.** The server answers a cancelled
+  click with the real (empty) state of the clicked block, which erased the drawn block until something
+  else replayed the board. The board is now replayed one tick after every cancelled click. This is why
+  a Laser Grid mirror disappeared on right click instead of turning, and why a pushed block vanished when
+  the push was refused. Hitting a drawn mirror or lever (left click) replays the board too.
+- **Fixed (Block Push): a block pushed back onto its starting cell bounced and vanished** when the builder
+  had left a real block there; a starting cell now always accepts its own block. A target hole is drawn
+  again once a block has been pushed over it and away. Leave the starting cells empty (air) in the world:
+  a real block there is hidden on the client but stays solid for the server, so nobody can stand on it.
+- **Fixed (Lever Order): levers that rest powered did not return to their original position** after a wrong
+  order, and flipping them showed nothing. A lever now rests in the state it has in the world when the
+  player reaches the board, flips from there and is restored to it by a reset. A click during the failure
+  cooldown no longer reaches a real lever either.
+- **Fixed: a solved puzzle swallowed the clicks of its levers and buttons** whenever the player was back in
+  its audience (a filter that flapped, a rejoin). A solved Block Push, Combination Lock, Lever Order or
+  Laser Grid is now inert: no board, no cancelled interaction.
+- **Combination Lock:** the numbering was already from 0 (the first listed position is digit 0) and still
+  is; the help of `digits` and `code` now says so with an example. A code value outside the digits made
+  the lock ignore every press without a word; the server log now names it.
+
 ## 0.5 — 2026-09-09
 
 Fix release.
