@@ -65,6 +65,34 @@ class BlockPushRulesTest {
     }
 
     @Test
+    fun `a refused push counts once however many times the click repeats`() {
+        val refused = RefusedPushes()
+
+        assertTrue(refused.isFirstRefusal(blockIndex = 0, target = ahead))
+        assertFalse(refused.isFirstRefusal(blockIndex = 0, target = ahead))
+        assertFalse(refused.isFirstRefusal(blockIndex = 0, target = ahead))
+    }
+
+    @Test
+    fun `a different block or a different cell is a distinct refusal`() {
+        val refused = RefusedPushes()
+        refused.isFirstRefusal(0, ahead)
+
+        assertTrue(refused.isFirstRefusal(1, ahead))
+        assertTrue(refused.isFirstRefusal(0, cell(0, 1)))
+    }
+
+    @Test
+    fun `the same refusal counts again after a push succeeded`() {
+        val refused = RefusedPushes()
+        refused.isFirstRefusal(0, ahead)
+
+        refused.clear()
+
+        assertTrue(refused.isFirstRefusal(0, ahead))
+    }
+
+    @Test
     fun `a hole stays drawn once a block has left it and any other cell goes empty`() {
         assertEquals(BlockPushCell.HOLE, vacatedCell(hole, listOf(hole)))
         assertEquals(BlockPushCell.EMPTY, vacatedCell(origin, listOf(hole)))

@@ -86,7 +86,7 @@ class BlockPushEntry(
     val pushBlocks: List<PushBlockDef> = emptyList(),
     @Help("Target holes with positions and accepted materials.")
     val targetHoles: List<TargetHoleDef> = emptyList(),
-    @Help("If true, blocks can be pushed backward (pulled).")
+    @Help("Not implemented yet: this setting has no effect, blocks can only be pushed.")
     val allowPull: Var<Boolean> = ConstVar(false),
     @Help("Sound played when a block is pushed.")
     val pushSound: Sound = Sound(soundId = DefaultSoundId("minecraft:block.stone.step")),
@@ -133,6 +133,7 @@ class BlockPushDisplay(
 ) : PuzzleObjectiveDisplay<BlockPushEntry>(entry, entry.id) {
 
     private val pushedBlocks = ConcurrentHashMap<UUID, MutableMap<Int, Location>>()
+    private val refusedPushes = ConcurrentHashMap<UUID, RefusedPushes>()
     private val renderer = PuzzleRenderers.blocks
 
     override fun puzzleAnchors(player: Player): List<Location> =
@@ -147,6 +148,7 @@ class BlockPushDisplay(
 
     override fun onPuzzleDeactivate(player: Player) {
         pushedBlocks.remove(player.uniqueId)
+        refusedPushes.remove(player.uniqueId)
         PuzzleScheduler.runAtEntity(player) { renderer.clearOwner(player, puzzleId) }
     }
 
@@ -225,10 +227,13 @@ class BlockPushDisplay(
         // computed from the puzzle state and never from a fake client block.
         val isValidMove = canPushInto(newCell, otherBlockCells, holeCells, startCells) { newLoc.block.type.isAir }
 
+        val refused = refusedPushes.computeIfAbsent(player.uniqueId) { RefusedPushes() }
         if (!isValidMove) {
-            handleInvalidPush(player, blockIndex)
+            // Only the first refusal of a given push is a mistake; the repeats just stay refused.
+            if (refused.isFirstRefusal(blockIndex, newCell)) handleInvalidPush(player)
             return true
         }
+        refused.clear()
 
         val vacated = vacatedCell(currentLoc.toPuzzleBlockCoordinate(), holeCells)
         val holeMat = holeMaterial.get(player)
@@ -249,7 +254,7 @@ class BlockPushDisplay(
         return true
     }
 
-    private fun handleInvalidPush(player: Player, blockIndex: Int) {
+    private fun handleInvalidPush(player: Player) {
         handlePuzzleResult(PuzzleResult.WRONG, player, entry, service, puzzleId)
     }
 

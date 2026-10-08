@@ -1,6 +1,7 @@
 package btcrenaud.puzzle.entries.block_push
 
 import btcrenaud.puzzle.PuzzleBlockCoordinate
+import java.util.concurrent.ConcurrentHashMap
 
 /** What a board cell is drawn as for the player. */
 internal enum class BlockPushCell {
@@ -32,6 +33,25 @@ internal fun canPushInto(
     if (target in otherBlocks) return false
     if (target in holes || target in startCells) return true
     return isWorldCellEmpty()
+}
+
+/**
+ * The refused pushes of one player since their last successful push.
+ *
+ * Bumping a block into a wall is the only mistake this puzzle has, and it counts as one attempt
+ * (`maxAttempts`, `cooldownOnFail`). Counting every click made a player who held the button down
+ * burn the whole attempt budget on a single wall, so a refusal counts once per block and target
+ * cell, until a push succeeds and the situation has changed.
+ */
+internal class RefusedPushes {
+    private val refused = ConcurrentHashMap.newKeySet<Pair<Int, PuzzleBlockCoordinate>>()
+
+    /** True the first time this block is refused into this cell, false for every repeat. */
+    fun isFirstRefusal(blockIndex: Int, target: PuzzleBlockCoordinate): Boolean =
+        refused.add(blockIndex to target)
+
+    /** A push succeeded: the board moved, so the same refusal would count again. */
+    fun clear() = refused.clear()
 }
 
 /**
