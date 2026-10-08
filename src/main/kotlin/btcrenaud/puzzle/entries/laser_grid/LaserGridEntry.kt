@@ -60,7 +60,7 @@ data class LaserEmitterDef(
 data class LaserMirrorDef(
     @Help("World position of the mirror.")
     val position: Var<Position> = ConstVar(Position.ORIGIN),
-    @Help("Can players rotate this mirror by right-clicking?")
+    @Help("Can players rotate this mirror by right-clicking? A right click on a side of the mirror sends the beam away from the player; a right click on its top or bottom turns it a quarter turn (north, east, south, west).")
     val rotatable: Var<Boolean> = ConstVar(true),
     @Help("Initial horizontal mirror direction. The test board uses this to require several rotations.")
     val initialDirection: Var<BlockFace> = ConstVar(BlockFace.NORTH),
@@ -164,7 +164,7 @@ class LaserGridDisplay(
             .withoutUnsetAnchors()
 
     override fun onPuzzleActivate(player: Player) {
-        if (player !in this) return
+        if (player !in this || isPuzzleSolved(player)) return
         val directions = ConcurrentHashMap<String, BlockFace>()
         mirrorDirections[player.uniqueId] = directions
         mirrorDefs.forEach { mirror ->
@@ -191,7 +191,7 @@ class LaserGridDisplay(
 
         players.forEach { player ->
             PuzzleScheduler.runAtEntity(player) {
-                if (player.isDead || player !in this) return@runAtEntity
+                if (player.isDead || player !in this || isPuzzleSolved(player)) return@runAtEntity
                 traceAndCheck(player)
             }
         }
@@ -202,13 +202,30 @@ class LaserGridDisplay(
         val player = event.player
         if (player !in this) return
         if (event.hand != EquipmentSlot.HAND) return
-        if (event.action != Action.RIGHT_CLICK_BLOCK) return
         if (player.isDead) return
+        if (isPuzzleSolved(player)) return
 
         val clickedBlock = event.clickedBlock ?: return
+        if (event.action == Action.LEFT_CLICK_BLOCK) {
+            // Hitting a drawn mirror makes the client break it; the server then answers with the real block.
+            if (findMirror(player, clickedBlock.location) != null) renderer.resync(player)
+            return
+        }
+        if (event.action != Action.RIGHT_CLICK_BLOCK) return
+
         if (!rotateMirror(player, clickedBlock.location, event.blockFace)) return
         event.isCancelled = true
+        // The server answers a cancelled click with the real (empty) state of the block, which erased
+        // the drawn mirror: replay the board so the mirror stays and only its direction changes.
+        renderer.resync(player)
     }
+
+    private fun findMirror(player: Player, clickedLocation: org.bukkit.Location): LaserMirrorDef? =
+        mirrorDefs.firstOrNull { m ->
+            val pos = m.position.get(player).toBukkitLocation()
+            pos.blockX == clickedLocation.blockX && pos.blockY == clickedLocation.blockY &&
+                pos.blockZ == clickedLocation.blockZ && pos.world?.uid == clickedLocation.world?.uid
+        }
 
     private fun rotateMirror(
         player: Player,
@@ -216,11 +233,7 @@ class LaserGridDisplay(
         clickedFace: BlockFace? = null,
     ): Boolean {
 
-        val mirror = mirrorDefs.firstOrNull { m ->
-            val pos = m.position.get(player).toBukkitLocation()
-            pos.blockX == clickedLocation.blockX && pos.blockY == clickedLocation.blockY &&
-                pos.blockZ == clickedLocation.blockZ && pos.world?.uid == clickedLocation.world?.uid
-        } ?: return false
+        val mirror = findMirror(player, clickedLocation) ?: return false
 
         if (!mirror.rotatable.get(player)) return false
 
@@ -245,14 +258,14 @@ class LaserGridDisplay(
         return "${location.world?.uid}:${location.blockX}:${location.blockY}:${location.blockZ}"
     }
 
-    private fun normalizeDirection(direction: BlockFace): BlockFace = when (direction) {
-        BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST -> direction
-        else -> BlockFace.NORTH
-    }
-
     private fun isHorizontal(face: BlockFace): Boolean = when (face) {
         BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST -> true
         else -> false
+    }
+
+    private fun normalizeDirection(direction: BlockFace): BlockFace = when (direction) {
+        BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST -> direction
+        else -> BlockFace.NORTH
     }
 
     private fun traceAndCheck(player: Player) {
