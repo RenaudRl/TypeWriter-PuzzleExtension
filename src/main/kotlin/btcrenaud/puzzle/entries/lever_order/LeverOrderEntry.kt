@@ -77,7 +77,7 @@ class LeverOrderEntry(
     @Help("Detection radius in blocks around the levers. The board is only rendered for players standing in their world, within this radius. 0 = no distance limit (the world is still enforced).")
     override val activationRadius: Var<Double> = ConstVar(DEFAULT_PUZZLE_ACTIVATION_RADIUS),
 
-    @Help("Levers in this puzzle, each with a position and activation order index.")
+    @Help("Levers in this puzzle, each with a position and activation order index. A lever rests in the state it has in the world when the player reaches the board; flipping it toggles it from there, and a wrong order puts every lever back to that rest state.")
     val levers: List<LeverDef> = emptyList(),
     @Help("Sound played on correct lever activation.")
     val correctSound: Sound = Sound(soundId = DefaultSoundId("minecraft:block.note_block.chime")),
@@ -126,7 +126,7 @@ class LeverOrderDisplay(
         leverDefs.map { it.position.get(player).toBukkitLocation() }.withoutUnsetAnchors()
 
     override fun onPuzzleActivate(player: Player) {
-        if (player !in this || leverDefs.isEmpty()) return
+        if (player !in this || leverDefs.isEmpty() || isPuzzleSolved(player)) return
         nextExpected[player.uniqueId] = 0
         activatedLevers[player.uniqueId] = mutableSetOf()
 
@@ -161,16 +161,29 @@ class LeverOrderDisplay(
         val player = event.player
         if (player !in this) return
         if (event.hand != EquipmentSlot.HAND) return
-        if (event.action != Action.RIGHT_CLICK_BLOCK) return
         if (player.isDead) return
-        if (service.isOnCooldown(player.uniqueId, puzzleId)) return
+        if (isPuzzleSolved(player)) return
 
         val clickedBlock = event.clickedBlock ?: return
 
+        if (event.action == Action.LEFT_CLICK_BLOCK) {
+            // Hitting a drawn lever makes the client break it; the server then answers with the real block.
+            if (isLeverPosition(player, clickedBlock.location)) renderer.resync(player)
+            return
+        }
+        if (event.action != Action.RIGHT_CLICK_BLOCK) return
+
+        // The cooldown is judged in processInteraction, once the click is known to be on a lever:
+        // bailing out here let the click through to a real lever for the whole cooldown.
         if (processInteraction(player, clickedBlock.location)) {
             event.isCancelled = true
+            // The server answers a cancelled click with the real state of the block: replay the board.
+            renderer.resync(player)
         }
     }
+
+    private fun isLeverPosition(player: Player, location: org.bukkit.Location): Boolean =
+        leverDefs.any { isPuzzleBlockPosition(it.position.get(player).toBukkitLocation(), location) }
 
     private fun processInteraction(player: Player, clickedLocation: org.bukkit.Location): Boolean {
         val sorted = sortedOrder[player.uniqueId] ?: return false
@@ -202,7 +215,7 @@ class LeverOrderDisplay(
 
         if (leverIndex == expectedIndex) {
             activated.add(leverId)
-            setVisualPower(player, clickedLocation, true)
+            setVisualFlip(player, clickedLocation, flipped = true)
             correctSound.play(player, null)
 
             val newStep = nextIdx + 1
@@ -223,17 +236,18 @@ class LeverOrderDisplay(
             nextExpected[player.uniqueId] = 0
             activated.clear()
             leverDefs.forEach { definition ->
-                setVisualPower(player, definition.position.get(player).toBukkitLocation(), false)
+                setVisualFlip(player, definition.position.get(player).toBukkitLocation(), flipped = false)
             }
 
         }
         return true
     }
 
-    private fun setVisualPower(player: Player, location: org.bukkit.Location, powered: Boolean) {
+    /** Draws the lever at its rest state, or flipped from it. */
+    private fun setVisualFlip(player: Player, location: org.bukkit.Location, flipped: Boolean) {
         val base = baseLeverStates[player.uniqueId]?.get(leverKey(location)) ?: baseLeverState(location)
         val data = base.clone() as? Switch ?: return
-        data.isPowered = powered
+        data.isPowered = leverPowerFor(base.isPowered, flipped)
         PuzzleScheduler.runAtEntity(player) { renderer.showData(player, location, data, puzzleId) }
     }
 
