@@ -138,7 +138,7 @@ class PatternPlacementDisplay(
         listOf(gridOrigin.get(player).toBukkitLocation()).withoutUnsetAnchors()
 
     override fun onPuzzleActivate(player: Player) {
-        if (player !in this) return
+        if (player !in this || isPuzzleSolved(player)) return
         correctlyPlaced[player.uniqueId] = mutableSetOf()
         misplacedCount[player.uniqueId] = 0
 
@@ -185,6 +185,7 @@ class PatternPlacementDisplay(
         val player = event.player
         if (player !in this) return
         if (player.isDead) return
+        if (isPuzzleSolved(player)) return
         val decision = processPlacement(player, event.block.location, event.block.type)
         if (decision == PlacementDecision.REJECTED) {
             event.isCancelled = true
@@ -194,6 +195,9 @@ class PatternPlacementDisplay(
             renderPlacedVisual(player, event.block.location, event.block.type)
             consumeMainHandItem(player, event.block.type)
         }
+        // The server answers a cancelled placement with the real (empty) state of the blocks around it,
+        // which erases the drawn pattern there: replay the board.
+        if (event.isCancelled) renderer.resync(player)
     }
 
     private enum class PlacementDecision { OUTSIDE, ACCEPTED, REJECTED }
