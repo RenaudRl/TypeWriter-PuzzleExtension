@@ -4,6 +4,7 @@ import btcrenaud.puzzle.PuzzleResult
 import btcrenaud.puzzle.PuzzleService
 import btcrenaud.puzzle.PuzzleType
 import btcrenaud.puzzle.isPuzzleBlockPosition
+import btcrenaud.puzzle.toPuzzleBlockCoordinate
 import btcrenaud.puzzle.objective.BasePuzzleObjectiveEntry
 import btcrenaud.puzzle.objective.DEFAULT_PUZZLE_ACTIVATION_RADIUS
 import btcrenaud.puzzle.objective.DEFAULT_PUZZLE_COMPLETION_MESSAGE
@@ -81,7 +82,7 @@ class BlockPushEntry(
     override val activationRadius: Var<Double> = ConstVar(DEFAULT_PUZZLE_ACTIVATION_RADIUS),
 
     // === Block Push Specific ===
-    @Help("Pushable blocks with their positions.")
+    @Help("Pushable blocks with their starting positions. The extension draws the blocks on the client: leave these cells EMPTY (air) in the world. A real block left on a starting cell stays solid for the server after the block has been pushed away, so nobody can stand there.")
     val pushBlocks: List<PushBlockDef> = emptyList(),
     @Help("Target holes with positions and accepted materials.")
     val targetHoles: List<TargetHoleDef> = emptyList(),
@@ -140,7 +141,7 @@ class BlockPushDisplay(
             .withoutUnsetAnchors()
 
     override fun onPuzzleActivate(player: Player) {
-        if (player !in this) return
+        if (player !in this || isPuzzleSolved(player)) return
         placeVisuals(player)
     }
 
@@ -177,10 +178,13 @@ class BlockPushDisplay(
         val clickedLocation = event.clickedBlock?.location ?: return
         if (processInteraction(player, clickedLocation, player.facing)) {
             event.isCancelled = true
+            // The server answers a cancelled click with the real (empty) state of the block: replay the board.
+            renderer.resync(player)
         }
     }
 
     private fun processInteraction(player: Player, clickedLocation: Location, blockFace: BlockFace): Boolean {
+        if (isPuzzleSolved(player)) return false
         val playerPositions = pushedBlocks[player.uniqueId] ?: return false
         val blockIndex = pushBlocks.indices.firstOrNull { index ->
             val loc = playerPositions[index] ?: return@firstOrNull false
@@ -209,32 +213,32 @@ class BlockPushDisplay(
             pushDir.modZ.toDouble()
         )
 
-        val occupiedByAnother = playerPositions.any { (index, location) ->
-            index != blockIndex && location.blockX == newLoc.blockX &&
-                location.blockY == newLoc.blockY && location.blockZ == newLoc.blockZ &&
-                location.world?.uid == newLoc.world?.uid
-        }
-        val isTargetHole = targetHoles.any { holeDef ->
-            val holeLoc = holeDef.position.get(player).toBukkitLocation()
-            holeLoc.blockX == newLoc.blockX &&
-                holeLoc.blockY == newLoc.blockY &&
-                holeLoc.blockZ == newLoc.blockZ &&
-                holeLoc.world?.uid == newLoc.world?.uid
-        }
+        val newCell = newLoc.toPuzzleBlockCoordinate()
+        val holeCells = targetHoles.map { it.position.get(player).toBukkitLocation().toPuzzleBlockCoordinate() }
+        val startCells = pushBlocks.map { it.position.get(player).toBukkitLocation().toPuzzleBlockCoordinate() }
+        val otherBlockCells = playerPositions
+            .filterKeys { it != blockIndex }
+            .values
+            .map { it.toPuzzleBlockCoordinate() }
 
         // The custom renderer owns the visual board. Collision is therefore
         // computed from the puzzle state and never from a fake client block.
-        val isValidMove = !occupiedByAnother && (isTargetHole || newLoc.block.type.isAir)
+        val isValidMove = canPushInto(newCell, otherBlockCells, holeCells, startCells) { newLoc.block.type.isAir }
 
         if (!isValidMove) {
             handleInvalidPush(player, blockIndex)
             return true
         }
 
+        val vacated = vacatedCell(currentLoc.toPuzzleBlockCoordinate(), holeCells)
+        val holeMat = holeMaterial.get(player)
         PuzzleScheduler.runAtEntity(player) {
-            // Keep the old cell hidden while the puzzle is active. Clearing
-            // it immediately revealed a server-side block left in the world.
-            renderer.show(player, currentLoc, Material.AIR, puzzleId)
+            // The old cell is drawn explicitly (air, or its hole marker) while the puzzle is
+            // active: clearing it would reveal a server-side block left in the world.
+            when (vacated) {
+                BlockPushCell.HOLE -> renderer.show(player, currentLoc, holeMat, puzzleId)
+                BlockPushCell.EMPTY -> renderer.show(player, currentLoc, Material.AIR, puzzleId)
+            }
             renderer.show(player, newLoc, mat, puzzleId)
         }
         playerPositions[blockIndex] = newLoc
