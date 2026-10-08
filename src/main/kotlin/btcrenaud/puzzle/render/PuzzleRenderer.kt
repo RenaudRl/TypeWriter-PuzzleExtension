@@ -52,10 +52,10 @@ class ClientSidePuzzleRenderer : PuzzleRenderer {
     private val byPlayer = ConcurrentHashMap<UUID, ConcurrentHashMap<String, ConcurrentHashMap<String, RenderedBlock>>>()
 
     /** Players with a replay already scheduled, so a burst costs a single task. */
-    private val pendingReasserts = ConcurrentHashMap.newKeySet<UUID>()
+    private val pendingReasserts = ReplayDebounce()
 
     /** Players with a post-click replay already scheduled. */
-    private val pendingResyncs = ConcurrentHashMap.newKeySet<UUID>()
+    private val pendingResyncs = ReplayDebounce()
 
     override fun show(player: Player, location: Location, material: Material, owner: String) {
         showData(player, location, material.createBlockData(), owner)
@@ -100,15 +100,18 @@ class ClientSidePuzzleRenderer : PuzzleRenderer {
     }
 
     override fun resync(player: Player) {
-        if (!pendingResyncs.add(player.uniqueId)) return
+        if (!pendingResyncs.tryBegin(player.uniqueId)) return
         PuzzleScheduler.runAtEntityLater(player, RESYNC_DELAY_TICKS) {
-            pendingResyncs.remove(player.uniqueId)
+            pendingResyncs.finish(player.uniqueId)
             if (player.isOnline) resendAll(player)
         }
     }
 
     override fun forget(player: Player) {
         byPlayer.remove(player.uniqueId)
+        // The pending replays die with the player's entity scheduler; release their latches.
+        pendingReasserts.finish(player.uniqueId)
+        pendingResyncs.finish(player.uniqueId)
     }
 
     /**
@@ -121,9 +124,9 @@ class ClientSidePuzzleRenderer : PuzzleRenderer {
      * puzzle state without racing anything.
      */
     private fun scheduleReassert(player: Player) {
-        if (!pendingReasserts.add(player.uniqueId)) return
+        if (!pendingReasserts.tryBegin(player.uniqueId)) return
         PuzzleScheduler.runAtEntityLater(player, REASSERT_DELAY_TICKS) {
-            pendingReasserts.remove(player.uniqueId)
+            pendingReasserts.finish(player.uniqueId)
             if (player.isOnline) resendAll(player)
         }
     }

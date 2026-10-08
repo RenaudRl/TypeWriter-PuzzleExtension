@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: a player who disconnected right after a click (or right after the board was drawn) could keep
+  an invisible board after reconnecting, because the pending replay was cancelled with the player and
+  its latch was never released. Quitting now releases both latches.
 - `isShared` is now read. When it is on and the puzzle's `fact` has a group (a party, a team), every
   step, mistake, cooldown and the solve of one player is copied to the online players of that group,
   and the others get the completion message. Statistics and per-player boards stay personal.
