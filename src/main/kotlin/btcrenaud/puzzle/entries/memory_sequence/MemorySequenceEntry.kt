@@ -146,7 +146,7 @@ class MemorySequenceDisplay(
         buttonDefs.map { it.position.get(player).toBukkitLocation() }.withoutUnsetAnchors()
 
     override fun onPuzzleActivate(player: Player) {
-        if (player !in this) return
+        if (player !in this || isPuzzleSolved(player)) return
         val buttonCount = buttonDefs.size
         if (buttonCount < 2) return
 
@@ -263,9 +263,12 @@ class MemorySequenceDisplay(
         if (event.hand != EquipmentSlot.HAND) return
         if (event.action != Action.RIGHT_CLICK_BLOCK && event.action != Action.LEFT_CLICK_BLOCK) return
         if (player.isDead) return
+        if (isPuzzleSolved(player)) return
         val clickedLocation = event.clickedBlock?.location ?: return
         if (processInteraction(player, clickedLocation)) {
             event.isCancelled = true
+            // The server answers a cancelled click with the real (empty) state of the block: replay the board.
+            renderer.resync(player)
         }
     }
 
