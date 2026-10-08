@@ -110,6 +110,11 @@ but invisible in game until an unrelated block update refreshes the section.
 distinct plates. A dropped item standing on a plate never satisfies the requirement — this is
 deliberate, not a limitation.
 
+**Laser beams are bounded.** `puzzle_laser_grid` draws each beam through the centre of the blocks,
+with a corner on every mirror. `maxReflections` (default 16) and `maxBeamLength` (blocks counted from
+the emitter, default 64) cap it; a `maxBeamLength` of `0` or less means the default, never unlimited.
+A beam also stops at a wall, at a receiver and at the edge of the loaded world: it never loads a chunk.
+
 **Item frames are driven, not created.** `puzzle_item_frame` expects an item frame to already exist
 at the configured position. An empty frame only accepts the required item; a filled frame only
 rotates, one step per interaction, and never asks for the item again. If no frame exists at the
