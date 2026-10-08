@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: the laser grid beam is now drawn through the centre of the blocks, from the emitter to the
+  receiver, and its corners sit on the centre of each mirror, whatever the (possibly fractional) positions
+  stored on the page. Corners are always drawn, so a turn is no longer cut short. Gameplay is unchanged.
 - Fixed: a player who disconnected right after a click (or right after the board was drawn) could keep
   an invisible board after reconnecting, because the pending replay was cancelled with the player and
   its latch was never released. Quitting now releases both latches.

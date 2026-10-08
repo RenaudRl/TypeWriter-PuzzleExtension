@@ -131,7 +131,7 @@ class LaserGridEntry(
     val receivers: List<LaserReceiverDef> = emptyList(),
     @Help("Maximum beam reflections before stopping.")
     val maxReflections: Var<Int> = ConstVar(16),
-    @Help("Beam particle density per block.")
+    @Help("Beam particles per block along the beam (0.5 = one every two blocks). The beam runs through the centre of the blocks and the corners on the mirrors are always drawn. 0 = no beam drawn.")
     val beamDensity: Var<Double> = ConstVar(0.5),
     @Help("Sound on solve.")
     val solveSound: Sound = Sound(soundId = DefaultSoundId("minecraft:ui.toast.challenge_complete")),
@@ -278,9 +278,8 @@ class LaserGridDisplay(
             val startPos = emitter.position.get(player).toBukkitLocation()
             val dir = emitter.direction.get(player)
             val color = emitter.color.get(player)
-            val initPos = startPos.clone().add(dir.modX.toDouble(), dir.modY.toDouble(), dir.modZ.toDouble())
 
-            traceRay(initPos, dir, color, maxRefl, receiverStates, player)
+            traceRay(startPos, dir, color, maxRefl, receiverStates, player)
         }
 
         val allActive = receiverDefs.indices.all { receiverStates[it] == true }
@@ -299,78 +298,77 @@ class LaserGridDisplay(
         receiverStates: MutableMap<Int, Boolean>,
         player: Player,
     ) {
-        var pos = startPos.clone()
-        var dir = startDir
-        var reflectionsLeft = maxReflections
-        val density = beamDensity.get(player)
-        var lastSpawn = 0.0
         // A particle packet carries coordinates and no world: sending one for a
         // beam that lives in another world draws it in front of the player,
         // wherever they are. This is what made the grid visible in every
         // dimension before the activation gate existed. Blocks of another world
         // also belong to another Folia region, so the whole trace is dropped.
-        if (startPos.world?.uid != player.world.uid) return
+        val world = startPos.world ?: return
+        if (world.uid != player.world.uid) return
 
-        while (reflectionsLeft >= 0) {
-            if (pos.y < -64 || pos.y > 320) break
+        // Positions may be fractional (an editor position taken where the admin stood): the beam only
+        // reasons on block cells and is drawn through their centres.
+        val receiverCells = receiverDefs.indices.mapNotNull { index ->
+            cellInWorld(receiverDefs[index].position.get(player).toBukkitLocation(), world)?.let { it to index }
+        }.reversed().toMap()
+        val mirrorCells = mirrorDefs.mapNotNull { mirror ->
+            cellInWorld(mirror.position.get(player).toBukkitLocation(), world)?.let { it to mirror }
+        }.reversed().toMap()
+        val directions = mirrorDirections[player.uniqueId]
 
-            if (density > 0 && pos.distanceSquared(startPos) - lastSpawn > (1.0 / density)) {
-                player.spawnParticle(
-                    Particle.DUST,
-                    pos.clone().add(0.5, 0.5, 0.5),
-                    1,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    Particle.DustOptions(
-                        Color.fromRGB(
-                            (color.red * 255).toInt(),
-                            (color.green * 255).toInt(),
-                            (color.blue * 255).toInt(),
-                        ),
-                        0.8f,
-                    ),
-                )
-                lastSpawn = pos.distanceSquared(startPos)
-            }
+        val trace = BeamPath.trace(
+            emitter = BeamCell(startPos.blockX, startPos.blockY, startPos.blockZ),
+            direction = stepOf(startDir),
+            maxReflections = maxReflections,
+            mirrorDirectionAt = { cell ->
+                mirrorCells[cell]?.let { stepOf(directions?.get(mirrorId(it, player)) ?: BlockFace.NORTH) }
+            },
+            receiverAt = { cell -> receiverCells[cell] },
+            isBlocked = { cell -> !world.getBlockAt(cell.x, cell.y, cell.z).isPassable },
+        )
 
-            // Check receivers
-            for (i in receiverDefs.indices) {
-                val receiver = receiverDefs[i]
-                val recPos = receiver.position.get(player).toBukkitLocation()
-                if (pos.world?.uid == recPos.world?.uid &&
-                    pos.blockX == recPos.blockX && pos.blockY == recPos.blockY && pos.blockZ == recPos.blockZ
-                ) {
-                    if (receiver.requiredColor.get(player) == color) {
-                        receiverStates[i] = true
-                    }
-                    return
-                }
-            }
+        val density = beamDensity.get(player)
+        if (density > 0) drawBeam(player, world, trace.vertices, 1.0 / density, color)
 
-            // Check mirrors
-            val hitMirror = mirrorDefs.firstOrNull { mirror ->
-                val mirrorPos = mirror.position.get(player).toBukkitLocation()
-                mirrorPos.world?.uid == pos.world?.uid &&
-                    mirrorPos.blockX == pos.blockX && mirrorPos.blockY == pos.blockY && mirrorPos.blockZ == pos.blockZ
-            }
-
-            if (hitMirror != null && reflectionsLeft > 0) {
-                val mirrorId = mirrorId(hitMirror, player)
-                val mirrorDir = mirrorDirections[player.uniqueId]?.get(mirrorId) ?: BlockFace.NORTH
-                dir = mirrorDir
-                reflectionsLeft--
-                pos.add(dir.modX.toDouble(), dir.modY.toDouble(), dir.modZ.toDouble())
-                continue
-            }
-
-            val block = pos.block
-            if (!block.isPassable && hitMirror == null) break
-
-            pos.add(dir.modX.toDouble(), dir.modY.toDouble(), dir.modZ.toDouble())
+        val receiverIndex = trace.receiverIndex ?: return
+        if (receiverDefs[receiverIndex].requiredColor.get(player) == color) {
+            receiverStates[receiverIndex] = true
         }
     }
+
+    private fun drawBeam(
+        player: Player,
+        world: org.bukkit.World,
+        vertices: List<BeamPoint>,
+        spacing: Double,
+        color: BeamColor,
+    ) {
+        val dust = Particle.DustOptions(
+            Color.fromRGB(
+                (color.red * 255).toInt(),
+                (color.green * 255).toInt(),
+                (color.blue * 255).toInt(),
+            ),
+            0.8f,
+        )
+        BeamPath.sample(vertices, spacing).forEach { point ->
+            player.spawnParticle(
+                Particle.DUST,
+                org.bukkit.Location(world, point.x, point.y, point.z),
+                1,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                dust,
+            )
+        }
+    }
+
+    private fun cellInWorld(location: org.bukkit.Location, world: org.bukkit.World): BeamCell? =
+        if (location.world?.uid == world.uid) BeamCell(location.blockX, location.blockY, location.blockZ) else null
+
+    private fun stepOf(face: BlockFace): BeamStep = BeamStep(face.modX, face.modY, face.modZ)
 
 }
 
