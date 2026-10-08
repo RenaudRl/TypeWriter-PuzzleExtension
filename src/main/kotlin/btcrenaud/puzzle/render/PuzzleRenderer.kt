@@ -28,6 +28,15 @@ interface PuzzleRenderer {
     /** Re-sends every tracked block of [player], regardless of chunk. */
     fun resendAll(player: Player)
 
+    /**
+     * Re-sends the board of [player] one tick from now.
+     *
+     * Cancelling an interaction with a block makes the server answer with the *real* state of the
+     * clicked block and of its neighbour, which erases the client-side block drawn there. Call it
+     * after cancelling any click that lands on the board; the replay is debounced.
+     */
+    fun resync(player: Player)
+
     /** Drops the tracked state of [player] without touching the client. */
     fun forget(player: Player)
 }
@@ -44,6 +53,9 @@ class ClientSidePuzzleRenderer : PuzzleRenderer {
 
     /** Players with a replay already scheduled, so a burst costs a single task. */
     private val pendingReasserts = ConcurrentHashMap.newKeySet<UUID>()
+
+    /** Players with a post-click replay already scheduled. */
+    private val pendingResyncs = ConcurrentHashMap.newKeySet<UUID>()
 
     override fun show(player: Player, location: Location, material: Material, owner: String) {
         showData(player, location, material.createBlockData(), owner)
@@ -87,6 +99,14 @@ class ClientSidePuzzleRenderer : PuzzleRenderer {
         }
     }
 
+    override fun resync(player: Player) {
+        if (!pendingResyncs.add(player.uniqueId)) return
+        PuzzleScheduler.runAtEntityLater(player, RESYNC_DELAY_TICKS) {
+            pendingResyncs.remove(player.uniqueId)
+            if (player.isOnline) resendAll(player)
+        }
+    }
+
     override fun forget(player: Player) {
         byPlayer.remove(player.uniqueId)
     }
@@ -123,6 +143,9 @@ class ClientSidePuzzleRenderer : PuzzleRenderer {
     private companion object {
         /** Must outlast the restore packet dispatched by [clearOwner]. */
         const val REASSERT_DELAY_TICKS = 5L
+
+        /** The server's corrective block updates leave in the tick of the click; replay right after. */
+        const val RESYNC_DELAY_TICKS = 1L
     }
 }
 

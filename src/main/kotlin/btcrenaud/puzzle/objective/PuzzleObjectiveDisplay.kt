@@ -80,6 +80,15 @@ abstract class PuzzleObjectiveDisplay<T : BasePuzzleObjectiveEntry>(
     /** True while the puzzle actually runs for [player]. */
     fun isPuzzleActive(player: Player): Boolean = player.uniqueId in activePlayers
 
+    /**
+     * True once [player] has solved the puzzle (alone, or through their group for a shared one).
+     *
+     * A solved puzzle must be inert: no board, and above all no cancelled interaction. A display that
+     * is back in the audience after the solve (a filter that flapped, a rejoin, a restart of the
+     * puzzle command) would otherwise keep swallowing every click on the levers and buttons.
+     */
+    protected fun isPuzzleSolved(player: Player): Boolean = service.isSolved(player.uniqueId, puzzleId)
+
     // Containment is what every display checks before reacting to an event or
     // rendering, so folding the spatial gate into it makes the whole extension
     // range-aware without touching a single handler.
