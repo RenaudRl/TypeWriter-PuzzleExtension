@@ -29,14 +29,23 @@ internal object BeamPath {
     private const val MIN_SPACING = 0.1
     private const val EPSILON = 1.0e-9
 
+    /** Cells a beam may cross after its emitter when the entry sets no usable length. */
+    const val DEFAULT_MAX_LENGTH = 64
+
+    /** A zero or negative length means "use the default", never "unlimited". */
+    fun effectiveMaxLength(configured: Int): Int = if (configured > 0) configured else DEFAULT_MAX_LENGTH
+
     /**
      * Follows the beam from [emitter] along [direction]. A mirror turns it toward [mirrorDirectionAt] while
-     * reflections remain, then lets it through; a receiver or a blocked cell ends it.
+     * reflections remain, then lets it through; a receiver or a blocked cell ends it, and so does the
+     * [maxLength]th cell it crosses (see [effectiveMaxLength]). The caller's [isBlocked] also answers true
+     * for a cell it must not read (an unloaded chunk), which stops the beam there.
      */
     fun trace(
         emitter: BeamCell,
         direction: BeamStep,
         maxReflections: Int,
+        maxLength: Int,
         mirrorDirectionAt: (BeamCell) -> BeamStep?,
         receiverAt: (BeamCell) -> Int?,
         isBlocked: (BeamCell) -> Boolean,
@@ -46,8 +55,10 @@ internal object BeamPath {
         var cell = emitter.step(direction)
         var heading = direction
         var reflectionsLeft = maxReflections
+        var cellsLeft = effectiveMaxLength(maxLength)
 
-        while (cell.y in MIN_Y..MAX_Y) {
+        while (cellsLeft > 0 && cell.y in MIN_Y..MAX_Y) {
+            cellsLeft--
             val receiver = receiverAt(cell)
             if (receiver != null) {
                 vertices += cell.center()

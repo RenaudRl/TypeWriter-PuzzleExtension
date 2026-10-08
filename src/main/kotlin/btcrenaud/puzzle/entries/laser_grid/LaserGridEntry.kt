@@ -131,6 +131,8 @@ class LaserGridEntry(
     val receivers: List<LaserReceiverDef> = emptyList(),
     @Help("Maximum beam reflections before stopping.")
     val maxReflections: Var<Int> = ConstVar(16),
+    @Help("Maximum length of a beam, in blocks counted from its emitter. A beam also stops at a wall, at a receiver and at the edge of the loaded world: it never loads a chunk. Keep it as short as the board allows, a long beam costs server time. 0 or less = the default of 64 blocks, never unlimited.")
+    val maxBeamLength: Var<Int> = ConstVar(BeamPath.DEFAULT_MAX_LENGTH),
     @Help("Beam particles per block along the beam (0.5 = one every two blocks). The beam runs through the centre of the blocks and the corners on the mirrors are always drawn. 0 = no beam drawn.")
     val beamDensity: Var<Double> = ConstVar(0.5),
     @Help("Sound on solve.")
@@ -140,7 +142,7 @@ class LaserGridEntry(
 ) : AudienceEntry, BasePuzzleObjectiveEntry {
 
     override suspend fun display(): AudienceDisplay =
-        LaserGridDisplay(this, emitters, mirrors, receivers, maxReflections, beamDensity, solveSound)
+        LaserGridDisplay(this, emitters, mirrors, receivers, maxReflections, maxBeamLength, beamDensity, solveSound)
 }
 
 class LaserGridDisplay(
@@ -149,6 +151,7 @@ class LaserGridDisplay(
     private val mirrorDefs: List<LaserMirrorDef>,
     private val receiverDefs: List<LaserReceiverDef>,
     private val maxReflections: Var<Int>,
+    private val maxBeamLength: Var<Int>,
     private val beamDensity: Var<Double>,
     private val solveSound: Sound,
 ) : PuzzleObjectiveDisplay<LaserGridEntry>(entry, entry.id), TickableDisplay {
@@ -320,11 +323,16 @@ class LaserGridDisplay(
             emitter = BeamCell(startPos.blockX, startPos.blockY, startPos.blockZ),
             direction = stepOf(startDir),
             maxReflections = maxReflections,
+            maxLength = maxBeamLength.get(player),
             mirrorDirectionAt = { cell ->
                 mirrorCells[cell]?.let { stepOf(directions?.get(mirrorId(it, player)) ?: BlockFace.NORTH) }
             },
             receiverAt = { cell -> receiverCells[cell] },
-            isBlocked = { cell -> !world.getBlockAt(cell.x, cell.y, cell.z).isPassable },
+            // Never read a block of an unloaded chunk: it would load it. The beam stops there instead.
+            isBlocked = { cell ->
+                !world.isChunkLoaded(cell.x shr 4, cell.z shr 4) ||
+                    !world.getBlockAt(cell.x, cell.y, cell.z).isPassable
+            },
         )
 
         val density = beamDensity.get(player)

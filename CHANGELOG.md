@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Laser grid: new `maxBeamLength` field (default 64 blocks; 0 or less means the default, never unlimited).
+  A beam used to run on through air until it hit a solid block. It also never reads a block of an
+  unloaded chunk any more (it stopped by loading it before): the beam ends at the edge of the loaded world.
+  A board whose beam is longer than 64 blocks must raise this field.
 - Fixed: the laser grid beam is now drawn through the centre of the blocks, from the emitter to the
   receiver, and its corners sit on the centre of each mirror, whatever the (possibly fractional) positions
   stored on the page. Corners are always drawn, so a turn is no longer cut short. Gameplay is unchanged.

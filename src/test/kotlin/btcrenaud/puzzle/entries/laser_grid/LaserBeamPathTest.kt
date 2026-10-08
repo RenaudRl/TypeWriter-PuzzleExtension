@@ -18,7 +18,63 @@ class LaserBeamPathTest {
         receivers: Map<BeamCell, Int> = emptyMap(),
         walls: Set<BeamCell> = emptySet(),
         maxReflections: Int = 16,
-    ) = BeamPath.trace(emitter, direction, maxReflections, { mirrors[it] }, { receivers[it] }, { it in walls })
+        maxLength: Int = BeamPath.DEFAULT_MAX_LENGTH,
+        isBlocked: (BeamCell) -> Boolean = { it in walls },
+    ) = BeamPath.trace(emitter, direction, maxReflections, maxLength, { mirrors[it] }, { receivers[it] }, isBlocked)
+
+    @Test
+    fun `an open beam stops after the maximum length instead of running on`() {
+        val trace = trace(BeamCell(0, 64, 0), east, maxLength = 10)
+
+        assertEquals(listOf(BeamPoint(0.5, 64.5, 0.5), BeamPoint(10.5, 64.5, 0.5)), trace.vertices)
+        assertNull(trace.receiverIndex)
+    }
+
+    @Test
+    fun `a receiver on the last allowed cell is still reached, one cell further is not`() {
+        val reached = trace(BeamCell(0, 64, 0), east, receivers = mapOf(BeamCell(10, 64, 0) to 0), maxLength = 10)
+        val missed = trace(BeamCell(0, 64, 0), east, receivers = mapOf(BeamCell(11, 64, 0) to 0), maxLength = 10)
+
+        assertEquals(0, reached.receiverIndex)
+        assertNull(missed.receiverIndex)
+    }
+
+    @Test
+    fun `the length counts the cells after a turn too`() {
+        val trace = trace(
+            BeamCell(0, 64, 0),
+            east,
+            mirrors = mapOf(BeamCell(3, 64, 0) to south),
+            maxLength = 8,
+        )
+
+        // 3 cells to the mirror, 5 more after it.
+        assertEquals(BeamPoint(3.5, 64.5, 5.5), trace.vertices.last())
+    }
+
+    @Test
+    fun `zero or negative length falls back to the default, never to unlimited`() {
+        assertEquals(BeamPath.DEFAULT_MAX_LENGTH, BeamPath.effectiveMaxLength(0))
+        assertEquals(BeamPath.DEFAULT_MAX_LENGTH, BeamPath.effectiveMaxLength(-5))
+        assertEquals(20, BeamPath.effectiveMaxLength(20))
+
+        val trace = trace(BeamCell(0, 64, 0), east, maxLength = 0)
+        assertEquals(BeamPoint(BeamPath.DEFAULT_MAX_LENGTH + 0.5, 64.5, 0.5), trace.vertices.last())
+    }
+
+    @Test
+    fun `a cell the caller refuses to read, such as an unloaded chunk, stops the beam there`() {
+        val trace = trace(BeamCell(0, 64, 0), east, isBlocked = { it.x >= 16 })
+
+        assertEquals(BeamPoint(15.5, 64.5, 0.5), trace.vertices.last())
+    }
+
+    @Test
+    fun `the beam stops at the vertical limits of the world`() {
+        val trace = trace(BeamCell(0, BeamPath.MAX_Y - 2, 0), BeamStep(0, 1, 0))
+
+        assertEquals(BeamPoint(0.5, BeamPath.MAX_Y + 0.5, 0.5), trace.vertices.last())
+    }
 
     @Test
     fun `a straight beam runs from the centre of the emitter to the centre of the receiver`() {
