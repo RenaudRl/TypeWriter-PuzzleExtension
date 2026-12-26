@@ -124,7 +124,7 @@ position the player is told, and the position is logged as a warning.
 
 - Paper, Minecraft 1.21.x (API 1.21.11)
 - Java 21
-- TypeWriter engine `0.9.0-beta-177`
+- TypeWriter engine `0.9.0-beta-178`
 
 ## Documentation
 

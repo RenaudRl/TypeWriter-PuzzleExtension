@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "btcrenaud"
-version = "0.6"
+version = "0.7"
 
 base {
     archivesName.set("PuzzleExtension")
@@ -46,7 +46,7 @@ typewriter {
             Typewriter triggers. The public build uses only official Typewriter and
             Paper APIs; BTC-specific integrations remain in the custom distribution.
         """.trimIndent()
-        engineVersion = "0.9.0-beta-177"
+        engineVersion = "0.9.0-beta-178"
         channel = com.typewritermc.moduleplugin.ReleaseChannel.BETA
         paper()
     }
